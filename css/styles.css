@@ -667,7 +667,7 @@ details.adv[open] > summary::before{content:"–"}
    ========================================================================= */
 /* Prehliadač kódu drží rovnakú šírku ako zvyšok stránky — hlavička nástroja,
    panel na nahratie aj samotná plocha s kódom sú v jednej línii. */
-#view-viewer > *{width:100%;max-width:var(--page-w);margin-inline:auto}
+#view-viewer > *{width:100%;max-width:none;margin-inline:auto}
 
 .vw{background:var(--surface);border:1px solid var(--line-strong);display:flex;flex-direction:column}
 
@@ -956,7 +956,11 @@ details.pop.is-on > summary{background:var(--secondary);border-color:var(--secon
 /* =========================================================================
    NÁSTROJ 1 — 3D PREHLIADAČ, KOORDINÁCIA A REZY PO TRASE
    ========================================================================= */
-#view-model > *{width:100%;max-width:var(--page-w);margin-inline:auto}
+#view-model > *{width:100%;max-width:none;margin-inline:auto}
+/* Model a kód využijú celú šírku okna — len s úzkym okrajom */
+#view-model.sheet,#view-viewer.sheet{max-width:none;padding-inline:16px}
+/* úvodná hlavička a nahratie súboru ostávajú v šírke ostatných nástrojov */
+#mdHead,#mdPanel,#vwHead,#vwPanel{max-width:calc(var(--page-w) - 2 * var(--page-pad))}
 #view-model code{font-family:var(--mono);font-size:12px}
 .md{background:var(--surface);border:1px solid var(--line-strong);display:flex;flex-direction:column}
 .md__err{margin:10px 14px 0}
@@ -997,7 +1001,9 @@ details.pop.is-on > summary{background:var(--secondary);border-color:var(--secon
 .md__view{position:relative;overflow:hidden;background:#F3F2EE;min-width:0}
 .md__view.is-over{box-shadow:inset 0 0 0 2px var(--model)}
 .md__gl{display:block;position:absolute;inset:0;touch-action:none;cursor:default}
-.md__labels{position:absolute;inset:0;pointer-events:none}
+/* z-index: vlastná vrstva — CSS2DRenderer dáva popisom z-index podľa vzdialenosti (až stovky),
+   bez nej by prekryli rozbalené panely (.pop__body má 25) */
+.md__labels{position:absolute;inset:0;pointer-events:none;z-index:1}
 .md-tick{font-family:var(--mono);font-size:10px;color:#A01B55;background:rgba(255,255,255,.82);
   padding:0 4px;border:1px solid #EBC3D5;white-space:nowrap;margin-top:-26px;position:relative}
 /* značka na osi pod popisom */
@@ -1032,6 +1038,19 @@ details.pop.is-on > summary{background:var(--secondary);border-color:var(--secon
 .mg__status{font-size:11.5px;color:var(--muted);line-height:1.45;margin-top:6px}
 .mg__status:empty,.mg__attr:empty{display:none}
 .mg__attr{font-family:var(--mono);font-size:10px;color:var(--faint);margin-top:6px}
+/* číslo parcely na teréne — farby textu a obrysu si volí používateľ (parcelColors) */
+.md-parc{font-family:var(--mono);font-size:10.5px;font-weight:600;color:var(--parc-text,#fff);pointer-events:none;white-space:nowrap;
+  text-shadow:0 0 2px var(--parc-halo,#000),0 0 2px var(--parc-halo,#000),0 0 3px var(--parc-halo,#000)}
+.mg__colors{display:flex;align-items:center;gap:6px}
+.mg__colors input[type=color]{width:28px;height:22px;padding:0 1px;border:1px solid var(--line-strong);background:var(--surface);cursor:pointer}
+.mg__sample{font-family:var(--mono);font-size:10.5px;font-weight:600;padding:0 4px 1px;background:#7a8a6a}
+.mg__ku{max-height:260px;overflow:auto}
+.mg__ku table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:10.5px;margin-top:6px}
+.mg__ku th{position:sticky;top:0;background:var(--surface);text-align:left;font-weight:600;color:var(--muted);
+  border-bottom:1px solid var(--line-strong);padding:3px 4px}
+.mg__ku td{border-bottom:1px solid var(--line);padding:3px 4px;vertical-align:top}
+.mg__ku td:last-child,.mg__ku th:last-child{text-align:right;white-space:nowrap}
+.mg__ku td:nth-child(4){white-space:nowrap}
 #mdSideBtn.has-sel::after{content:" •";color:var(--model);font-weight:700}
 .md-acts{display:flex;flex-wrap:wrap;gap:5px;margin:-4px 0 6px}
 .md__gap{flex:1}
@@ -1086,6 +1105,21 @@ details.pop.is-on > summary{background:var(--secondary);border-color:var(--secon
 .sec__serB .btn{align-self:flex-start}
 .sec__help{font-size:11.5px;color:var(--faint);padding:8px 14px;border-top:1px solid var(--line)}
 
+/* rez / profil vedľa 3D pohľadu — len pri otvorenom reze a širokom okne */
+@media (max-width:1399px){ #mdSplitBtn{display:none} }
+@media (min-width:1400px){
+  #view-model.is-split:has(#mdSec:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    column-gap:12px;align-items:start}
+  #view-model.is-split:has(#mdSec:not([hidden])) > *{grid-column:1 / -1}
+  #view-model.is-split:has(#mdSec:not([hidden])) > #mdApp{grid-column:1}
+  #view-model.is-split:has(#mdSec:not([hidden])) > #mdSec{grid-column:2}
+  #view-model.is-split:has(#mdSec:not([hidden])) .md__main{height:76vh}
+  #view-model.is-split:has(#mdSec:not([hidden])) .md__main{grid-template-columns:210px minmax(0,1fr) 280px}
+  #view-model.is-split:has(#mdSec:not([hidden])) .md__main.no-side{grid-template-columns:210px minmax(0,1fr)}
+  #view-model.is-split .sec__wrap,#view-model.is-split #mdSec.is-long .sec__wrap{height:62vh;min-height:420px}
+  #view-model.is-split .sec__main{grid-template-columns:minmax(0,1fr) 240px}
+  #view-model.is-split .sec__info{max-height:calc(62vh + 2px)}
+}
 @media (max-width:1100px){
   .md__main,.md__main.no-side{grid-template-columns:210px minmax(0,1fr)}
   .md__side{grid-column:1 / -1;border-left:none;border-top:1px solid var(--line-strong);max-height:40vh}
