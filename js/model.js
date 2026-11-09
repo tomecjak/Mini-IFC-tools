@@ -127,7 +127,7 @@
       georef: null,      // súradnice projektu ↔ mapa (js/ifc-geo.js)
       manual: false,     // georeferencovanie zadané ručne — nové modely ho neprepíšu
       note: "",          // odkiaľ sa poloha zistila
-      opt: Object.assign({ base: "ortofoto", terrain: "dem", buildings: "off", kataster: "off", margin: 250, opacity: 1, country: "auto",
+      opt: Object.assign({ base: "ortofoto", terrain: "dem", buildings: "off", kataster: "off", margin: 250, shape: "corridor", opacity: 1, country: "auto",
                            knLine: "#FFFFFF", knText: "#FFFFFF", knHalo: "#000000" }, savedParcColors()),
       mesh: null, model: null, busy: false, status: "", attr: ""
     },
@@ -1043,12 +1043,13 @@
       three.hilite.material.needsUpdate = true;
     }
     if (st.geo.mesh) {
-      var gm = st.geo.mesh.material;
-      gm.clippingPlanes = three.clip.length ? three.clip : null;
-      gm.opacity = st.geo.opt.opacity;
-      gm.transparent = st.geo.opt.opacity < 1;
-      gm.depthWrite = st.geo.opt.opacity >= 1;
-      gm.needsUpdate = true;
+      [].concat(st.geo.mesh.material).forEach(function (gm) {
+        gm.clippingPlanes = three.clip.length ? three.clip : null;
+        gm.opacity = st.geo.opt.opacity;
+        gm.transparent = st.geo.opt.opacity < 1;
+        gm.depthWrite = st.geo.opt.opacity >= 1;
+        gm.needsUpdate = true;
+      });
     }
     [st.geo.bld, st.geo.knv && st.geo.knv.children[0]].forEach(function (o) {
       if (!o) return;
@@ -3199,8 +3200,11 @@
     if (st.geo.mesh) {
       three.scene.remove(st.geo.mesh);
       st.geo.mesh.geometry.dispose();
-      if (st.geo.mesh.material.map) st.geo.mesh.material.map.dispose();
-      st.geo.mesh.material.dispose();
+      [].concat(st.geo.mesh.material).forEach(function (mt) {
+        if (mt.map) mt.map.dispose();
+        mt.dispose();
+      });
+      disposeLod();
     }
     if (st.geo.bld) {
       three.scene.remove(st.geo.bld);
@@ -3236,20 +3240,41 @@
     loadProj4().then(function () {
       var gr = g.georef;
       var x0 = b[0] - o.margin, y0 = b[1] - o.margin, x1 = b[2] + o.margin, y1 = b[3] + o.margin;
-      var span = Math.max(x1 - x0, y1 - y0), step = Math.max(1, span / 180);
-      var nx = Math.max(2, Math.ceil((x1 - x0) / step) + 1), ny = Math.max(2, Math.ceil((y1 - y0) / step) + 1);
-      var n = nx * ny, xs = new Float64Array(n), ys = new Float64Array(n);
-      var E = new Float64Array(n), N = new Float64Array(n), lon = new Float64Array(n), lat = new Float64Array(n);
+      var span = Math.max(x1 - x0, y1 - y0), step = Math.max(1, span / 180), cells = null;
+      if (o.shape !== "box") {
+        // pás okolo geometrie: najprv hrubo zistiť jeho plochu, podľa nej hustota siete
+        // (~TER_PTS bodov v páse, najviac TER_GRID bodov na stranu celej mriežky)
+        var g0 = terrainGrid(x0, y0, x1, y1, step), fp0 = modelFootprint(g0, o.margin), cnt = 0;
+        if (fp0) {
+          for (var q = 0; q < fp0.length; q++) cnt += fp0[q];
+          step = Math.max(1, span / TER_GRID, Math.sqrt(cnt * g0.sx * g0.sy / TER_PTS));
+          if (step > span / 180) step = span / 180;
+          var gg = terrainGrid(x0, y0, x1, y1, step);
+          cells = modelFootprint(gg, o.margin);
+        }
+      }
+      var grid = terrainGrid(x0, y0, x1, y1, step), nx = grid.cx + 1, ny = grid.cy + 1;
+      var n = nx * ny, xs = new Float64Array(n), ys = new Float64Array(n), use = null, used = n;
+      if (cells) {                                // vrchol patrí do pásu, ak susedí s bunkou pásu
+        use = new Uint8Array(n); used = 0;
+        for (var cj = 0; cj < grid.cy; cj++) for (var ci = 0; ci < grid.cx; ci++) if (cells[cj * grid.cx + ci]) {
+          var a0 = cj * nx + ci; use[a0] = use[a0 + 1] = use[a0 + nx] = use[a0 + nx + 1] = 1;
+        }
+        for (q = 0; q < n; q++) used += use[q];
+      }
+      var E = new Float64Array(n).fill(NaN), N = new Float64Array(n).fill(NaN), lon = new Float64Array(n).fill(NaN), lat = new Float64Array(n).fill(NaN);
+      var c = -1;
       for (var j = 0; j < ny; j++) for (var i = 0; i < nx; i++) {
-        var k = j * nx + i, x = x0 + (x1 - x0) * i / (nx - 1), y = y0 + (y1 - y0) * j / (ny - 1);
+        var k = j * nx + i, x = grid.x0 + grid.sx * i, y = grid.y0 + grid.sy * j;
         xs[k] = x; ys[k] = y;
+        if (use && !use[k]) continue;
         var mp = gr.toMap(x, y, 0); E[k] = mp[0]; N[k] = mp[1];
         var ll = G.transform(gr.crs, "EPSG:4326", [mp[0], mp[1]]); lon[k] = ll[0]; lat[k] = ll[1];
+        if (c < 0 || Math.abs(i - (nx >> 1)) + Math.abs(j - (ny >> 1)) < Math.abs(c % nx - (nx >> 1)) + Math.abs(((c / nx) | 0) - (ny >> 1))) c = k;
       }
-      var c = (ny >> 1) * nx + (nx >> 1);
       var land = o.country === "auto" ? (G.country(lon[c], lat[c]) || "CZ") : o.country;
-      var job = { nx: nx, ny: ny, n: n, xs: xs, ys: ys, E: E, N: N, lon: lon, lat: lat, land: land,
-                  H: null, uv: null, tex: null, notes: [], attr: [] };
+      var job = { nx: nx, ny: ny, n: n, xs: xs, ys: ys, E: E, N: N, lon: lon, lat: lat, land: land, g: grid,
+                  cells: cells, use: use, used: used, H: null, uv: null, tex: null, notes: [], attr: [] };
       setGeoStatus("načítava sa výškový model…");
       return terrainHeights(job).then(function () {
         setGeoStatus("načítava sa mapa…");
@@ -3269,6 +3294,7 @@
     if (job.jtsk) return job.jtsk;
     var gr = st.geo.georef, e = new Float64Array(job.n), nn = new Float64Array(job.n), b = [Infinity, Infinity, -Infinity, -Infinity];
     for (var k = 0; k < job.n; k++) {
+      if (job.use && !job.use[k]) { e[k] = nn[k] = NaN; continue; }
       var p = gr.crs === "EPSG:5514" ? [job.E[k], job.N[k]] : G.transform(gr.crs, "EPSG:5514", [job.E[k], job.N[k]]);
       e[k] = p[0]; nn[k] = p[1];
       b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]);
@@ -3287,9 +3313,9 @@
       job.notes.push(src.label + " nedostupný (" + e.message + ")");
     }).then(function () {
       var gaps = 0;
-      if (job.H) for (var k = 0; k < job.n; k++) if (isNaN(job.H[k])) gaps++;
+      if (job.H) for (var k = 0; k < job.n; k++) if (isNaN(job.H[k]) && !(job.use && !job.use[k])) gaps++;
       if (job.H && !gaps) return;
-      if (gaps) job.notes.push(src.label + ": " + Math.max(1, Math.round(100 * gaps / job.n)) + " % bodov bez údajov, doplnené z Terrarium");
+      if (gaps) job.notes.push(src.label + ": " + Math.max(1, Math.round(100 * gaps / job.used)) + " % bodov bez údajov, doplnené z Terrarium");
       return terrariumHeights(job);
     });
   }
@@ -3352,6 +3378,7 @@
     }
     return cover.then(function (rings) {
       for (var k = 0; k < job.n; k++) {
+        if (job.use && !job.use[k]) continue;
         if (rings && !G.inRings(rings, J.e[k], J.n[k])) continue;
         idx.push(k); pts.push([J.e[k], J.n[k]]);
       }
@@ -3371,6 +3398,7 @@
     var src = G.SOURCES.terrarium.any, fill = job.H;
     var mx = new Float64Array(job.n), my = new Float64Array(job.n), b = [Infinity, Infinity, -Infinity, -Infinity];
     for (var k = 0; k < job.n; k++) {
+      if (job.use && !job.use[k]) { mx[k] = my[k] = NaN; continue; }
       var p = G.transform("EPSG:4326", "EPSG:3857", [job.lon[k], job.lat[k]]); mx[k] = p[0]; my[k] = p[1];
       b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]);
     }
@@ -3385,6 +3413,7 @@
       job.H = fill || new Float64Array(job.n);
       for (var k = 0; k < job.n; k++) {
         if (fill && !isNaN(fill[k])) continue;
+        if (isNaN(mx[k])) { job.H[k] = NaN; continue; }
         var t = G.mercToTile(mx[k], my[k], mo.z), u = t[0] - mo.px0 - 0.5, v = t[1] - mo.py0 - 0.5;
         var i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
         job.H[k] = px(i, j) * (1 - fu) * (1 - fv) + px(i + 1, j) * fu * (1 - fv) + px(i, j + 1) * (1 - fu) * fv + px(i + 1, j + 1) * fu * fv;
@@ -3400,7 +3429,7 @@
       // medzery bez náhrady: priemerná výška zo známych bodov
       var s = 0, c = 0;
       for (var k = 0; k < job.n; k++) if (!isNaN(fill[k])) { s += fill[k]; c++; }
-      for (k = 0; k < job.n; k++) if (isNaN(fill[k])) fill[k] = s / c;
+      for (k = 0; k < job.n; k++) if (isNaN(fill[k]) && !(job.use && !job.use[k])) fill[k] = s / c;
     });
   }
 
@@ -3413,20 +3442,209 @@
     if (src.kind === "wms") {
       return wmsTexture(job, src).then(function (r) {
         job.tex = r.im; job.uv = r.uv; job.attr.push("mapa: " + src.label + " " + src.attr);
-      }).catch(function (e) { job.notes.push(wmsFail(src, e)); });
+      }).then(function () { return detailTiles(job, src); }, function (e) { job.notes.push(wmsFail(src, e)); });
     }
     var mx = new Float64Array(job.n), my = new Float64Array(job.n), b = [Infinity, Infinity, -Infinity, -Infinity];
     for (var k = 0; k < job.n; k++) {
+      if (job.use && !job.use[k]) { mx[k] = my[k] = NaN; continue; }
       var p = G.transform("EPSG:4326", "EPSG:3857", [job.lon[k], job.lat[k]]); mx[k] = p[0]; my[k] = p[1];
       b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]);
     }
     return xyzMosaic(src, b[0], b[1], b[2], b[3], 48).then(function (mo) {
       for (var k = 0; k < job.n; k++) {
+        if (isNaN(mx[k])) continue;
         var t = G.mercToTile(mx[k], my[k], mo.z);
         uv[k * 2] = (t[0] - mo.px0) / mo.canvas.width; uv[k * 2 + 1] = 1 - (t[1] - mo.py0) / mo.canvas.height;
       }
       job.tex = mo.canvas; job.uv = uv; job.attr.push("mapa: " + src.attr);
-    }).catch(function (e) { job.notes.push(src.label + " nedostupná (" + e.message + ")"); });
+    }).catch(function (e) { job.notes.push(src.label + " nedostupná (" + e.message + ")"); })
+      .then(function () { return detailTiles(job, src); });
+  }
+
+  /* Bunky siete terénu v blízkosti geometrie modelov (vrcholy telies a osí trás
+     prevedené do súradníc projektu), rozšírené o okraj. Pri dlhej trase je to len
+     pás okolo nej, nie celý obdĺžnik. */
+  var TER_PTS = 60000, TER_GRID = 1000;
+  function terrainGrid(x0, y0, x1, y1, step) {
+    var cx = Math.max(1, Math.ceil((x1 - x0) / step)), cy = Math.max(1, Math.ceil((y1 - y0) / step));
+    return { x0: x0, y0: y0, sx: (x1 - x0) / cx, sy: (y1 - y0) / cy, cx: cx, cy: cy };
+  }
+  /* Leží bod projektu na teréne (v bunke pásu)? */
+  function onTerrain(job, x, y) {
+    if (!job.cells) return true;
+    var g = job.g, i = Math.floor((x - g.x0) / g.sx), j = Math.floor((y - g.y0) / g.sy);
+    return i >= 0 && j >= 0 && i < g.cx && j < g.cy && job.cells[j * g.cx + i] === 1;
+  }
+  function modelFootprint(g, margin) {
+    var T = Lib.T, base = st.models[0], cx = g.cx, cy = g.cy, x0 = g.x0, y0 = g.y0, sx = g.sx, sy = g.sy;
+    var Minv = base.group.matrixWorld.clone().multiply(base.Mi).invert();
+    var objs = [], total = 0;
+    st.models.forEach(function (m) {
+      if (!m.visible) return;
+      m.chunks.forEach(function (ch) { if (ch.mesh.visible) objs.push(ch.mesh); });
+      m.alignments.forEach(function (a) { if (a.obj && a.obj.visible) objs.push(a.obj.children[0]); });
+    });
+    objs.forEach(function (o) { var pa = o.geometry && o.geometry.attributes.position; if (pa) total += pa.count; });
+    var stride = Math.max(1, Math.floor(total / 400000)), hit = new Uint8Array(cx * cy), v = new T.Vector3(), M = new T.Matrix4();
+    objs.forEach(function (o) {
+      var pa = o.geometry && o.geometry.attributes.position; if (!pa) return;
+      M.copy(Minv).multiply(o.matrixWorld);
+      for (var q = 0; q < pa.count; q += stride) {
+        v.fromBufferAttribute(pa, q).applyMatrix4(M);
+        var i = Math.floor((v.x - x0) / sx), j = Math.floor((-v.z - y0) / sy);
+        if (i >= 0 && j >= 0 && i < cx && j < cy) hit[j * cx + i] = 1;
+      }
+    });
+    // rozšírenie o okraj (oddeliteľne po riadkoch a stĺpcoch)
+    var rx = Math.ceil(margin / sx), ry = Math.ceil(margin / sy), tmp = new Uint8Array(cx * cy), out = new Uint8Array(cx * cy), any = false;
+    for (var j = 0; j < cy; j++) for (var i = 0; i < cx; i++) if (hit[j * cx + i])
+      for (var a = Math.max(0, i - rx); a <= Math.min(cx - 1, i + rx); a++) tmp[j * cx + a] = 1;
+    for (j = 0; j < cy; j++) for (i = 0; i < cx; i++) if (tmp[j * cx + i]) {
+      any = true;
+      for (var b = Math.max(0, j - ry); b <= Math.min(cy - 1, j + ry); b++) out[b * cx + i] = 1;
+    }
+    return any ? out : null;
+  }
+
+  /* Podrobná mapa po blokoch siete: blok, ktorý zasahuje do pásu okolo modelu,
+     dostane vlastný obrázok. Bloky majú pevnú veľkosť (DET_TS px pri najjemnejšom
+     rozlíšení podkladu). Najprv sa načítajú všetky v rozlíšení, pri ktorom spolu
+     nepresiahnu DET_BUDGET px; bloky blízko kamery sa potom dotiahnu na plné
+     rozlíšenie (updateLod), najviac HI_MAX naraz. */
+  var DET_TS = 2048, DET_BUDGET = 28e6, HI_MAX = 10;
+  function detailTiles(job, src) {
+    var cx = job.nx - 1, cy = job.ny - 1, step = job.g.sx;
+    var fp = job.cells || modelFootprint(job.g, Math.min(st.geo.opt.margin, 300) + step);
+    if (!fp) return Promise.resolve();
+    var minRes = src.kind === "wms" ? (src.format === "image/jpeg" ? 0.25 : 0.5) : 0.3;
+    var cpb = Math.max(1, Math.round(DET_TS * minRes / step)), blocks = [], px = 0;
+    for (var bj = 0; bj < cy; bj += cpb) for (var bi = 0; bi < cx; bi += cpb) {
+      var i1 = Math.min(cx, bi + cpb), j1 = Math.min(cy, bj + cpb), near = false;
+      for (var j = bj; j < j1 && !near; j++) for (var i = bi; i < i1; i++) if (fp[j * cx + i]) { near = true; break; }
+      if (near) { blocks.push({ i0: bi, i1: i1, j0: bj, j1: j1 }); px += (i1 - bi) * (j1 - bj) * step * step; }
+    }
+    var res = Math.max(minRes, Math.sqrt(px / DET_BUDGET));
+    // prehľadový obrázok už je dosť jemný (malé územie) — netreba nič navyše
+    var span = Math.max(job.xs[job.nx - 1] - job.xs[0], job.ys[job.n - 1] - job.ys[0]);
+    if (job.tex && span / 2048 <= minRes * 1.3) return Promise.resolve();
+    job.blockCells = cpb; job.tiles = [];
+    job.lod = { src: src, res: res, minRes: minRes };
+    var done = 0, queue = blocks.slice(), fails = 0;
+    setGeoStatus("načítava sa podrobná mapa… 0 / " + blocks.length);
+    function one(bl) {
+      var ids = [];
+      for (var j = bl.j0; j <= bl.j1; j++) for (var i = bl.i0; i <= bl.i1; i++) ids.push(j * job.nx + i);
+      var live = job.use ? ids.filter(function (k) { return job.use[k]; }) : ids;
+      bl.fetch = function (r) { return src.kind === "wms" ? wmsBlock(job, src, ids, live, r) : xyzBlock(job, src, ids, live, r); };
+      return bl.fetch(res).then(function (r) { bl.tex = r.tex; bl.uv = r.uv; job.tiles.push(bl); }, function () { fails++; })
+        .then(function () { setGeoStatus("načítava sa podrobná mapa… " + (++done) + " / " + blocks.length); });
+    }
+    function worker() { var bl = queue.shift(); return bl ? one(bl).then(worker) : Promise.resolve(); }
+    return Promise.all([worker(), worker(), worker(), worker()]).then(function () {
+      if (job.tiles.length) job.notes.push("podrobná mapa " + job.tiles.length + " blokov · " + (+res.toFixed(2)) + " m/px" +
+        (res > minRes * 1.05 ? ", pri priblížení " + minRes + " m/px" : ""));
+      if (fails) job.notes.push(fails + " blokov podrobnej mapy sa nenačítalo");
+      if (!job.tex && job.tiles.length) job.attr.push("mapa: " + src.label + " " + src.attr);
+    });
+  }
+
+  function wmsBlock(job, src, ids, live, res) {
+    return wmsLayers(src).then(function (caps) {
+      var J = jtsk(job), b = [Infinity, Infinity, -Infinity, -Infinity];
+      live.forEach(function (k) {
+        b[0] = Math.min(b[0], J.e[k]); b[1] = Math.min(b[1], J.n[k]); b[2] = Math.max(b[2], J.e[k]); b[3] = Math.max(b[3], J.n[k]);
+      });
+      var dE = b[2] - b[0], dN = b[3] - b[1];
+      var w = Math.max(16, Math.min(DET_TS, Math.round(dE / res))), h = Math.max(16, Math.min(DET_TS, Math.round(dN / res)));
+      return loadImg(G.wmsGetMap(src, caps.layers, caps.crs, b, w, h)).then(function (im) {
+        var uv = new Float32Array(ids.length * 2);
+        ids.forEach(function (k, q) { uv[q * 2] = (J.e[k] - b[0]) / dE; uv[q * 2 + 1] = (J.n[k] - b[1]) / dN; });
+        return { tex: im, uv: uv };
+      });
+    });
+  }
+
+  /* Dlaždice XYZ pre blok, orezané presne na obálku bloku v EPSG:3857 — súradnice
+     textúry potom nezávisia od priblíženia a obrázok sa dá vymeniť za jemnejší. */
+  function xyzBlock(job, src, ids, live, res) {
+    var mx = [], my = [], b = [Infinity, Infinity, -Infinity, -Infinity];
+    ids.forEach(function (k) {
+      if (job.use && !job.use[k]) { mx.push(NaN); my.push(NaN); return; }
+      var p = G.transform("EPSG:4326", "EPSG:3857", [job.lon[k], job.lat[k]]); mx.push(p[0]); my.push(p[1]);
+      b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]);
+    });
+    // metre Mercatora sú v našich šírkach ~1/cos(φ) krát dlhšie než v teréne
+    var k = 1 / Math.cos(job.lat[live[0]] * Math.PI / 180), side = DET_TS / 256 + 1;
+    var tiles = Math.ceil(Math.min(side, (b[2] - b[0]) / (res * k) / 256 + 1) * Math.min(side, (b[3] - b[1]) / (res * k) / 256 + 1));
+    return xyzMosaic(src, b[0], b[1], b[2], b[3], Math.max(4, tiles)).then(function (mo) {
+      var a0 = G.mercToTile(b[0], b[3], mo.z), a1 = G.mercToTile(b[2], b[1], mo.z);
+      var sx = a0[0] - mo.px0, sy = a0[1] - mo.py0, sw = Math.max(1, a1[0] - a0[0]), sh = Math.max(1, a1[1] - a0[1]);
+      var cv = document.createElement("canvas");
+      cv.width = Math.max(16, Math.min(4096, Math.round(sw))); cv.height = Math.max(16, Math.min(4096, Math.round(sh)));
+      cv.getContext("2d").drawImage(mo.canvas, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+      var uv = new Float32Array(ids.length * 2);
+      for (var q = 0; q < ids.length; q++) {
+        if (isNaN(mx[q])) continue;
+        uv[q * 2] = (mx[q] - b[0]) / (b[2] - b[0]); uv[q * 2 + 1] = (my[q] - b[1]) / (b[3] - b[1]);
+      }
+      return { tex: cv, uv: uv };
+    });
+  }
+
+  /* Úroveň detailu mapy: po zastavení kamery sa bloky v zábere, pri ktorých je
+     pixel obrazovky menší než pixel mapy, stiahnu v plnom rozlíšení (najbližšie
+     prvé). Vzdialené jemné obrázky sa uvoľnia, aby ich naraz nebolo viac než HI_MAX. */
+  var lodTimer = 0, lodActive = 0;
+  function scheduleLod() {
+    if (!st.geo.lod) return;
+    clearTimeout(lodTimer);
+    lodTimer = setTimeout(updateLod, 300);
+  }
+  function updateLod() {
+    var L = st.geo.lod, T = Lib.T;
+    if (!L || !st.geo.mesh || !st.geo.mesh.visible || L.res <= L.minRes * 1.05) return;
+    var cam = three.camera, Hpx = three.renderer.domElement.height || 1;
+    var kpx = 2 * Math.tan(cam.fov * Math.PI / 360) / Hpx;
+    var fr = new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    var sph = new T.Sphere(), cand = [];
+    L.blocks.forEach(function (bl) {
+      bl.d = Infinity;
+      sph.set(bl.c, bl.r);
+      if (!fr.intersectsSphere(sph)) return;
+      bl.d = Math.max(1, cam.position.distanceTo(bl.c) - bl.r);
+      if (bl.d * kpx < L.res * 0.8) cand.push(bl);
+    });
+    cand.sort(function (p, q) { return p.d - q.d; });
+    var want = new Set(cand.slice(0, HI_MAX));
+    // uvoľniť jemné obrázky, ktoré už nie sú potrebné, ak treba miesto
+    var hi = L.blocks.filter(function (bl) { return bl.hi; }).sort(function (p, q) { return q.d - p.d; });
+    var need = 0;
+    want.forEach(function (bl) { if (!bl.hi && !bl.loading) need++; });
+    for (var i = 0; i < hi.length && hi.length - i + need > HI_MAX; i++) {
+      if (want.has(hi[i])) continue;
+      hi[i].mat.map = hi[i].base; hi[i].hi.dispose(); hi[i].hi = null;
+    }
+    var queue = cand.slice(0, HI_MAX).filter(function (bl) { return !bl.hi && !bl.loading; });
+    function next() {
+      if (st.geo.lod !== L) return;
+      var bl = queue.shift(); if (!bl) return;
+      lodActive++; bl.loading = true;
+      bl.fetch(L.minRes).then(function (r) {
+        bl.loading = false;
+        if (st.geo.lod !== L) return;
+        var tx = L.makeTex(r.tex);
+        if (bl.hi) bl.hi.dispose();
+        bl.hi = tx; bl.mat.map = tx;
+        requestRender();
+      }, function () { bl.loading = false; }).then(function () { lodActive--; next(); });
+    }
+    for (var w = lodActive; w < 4; w++) next();
+  }
+  function disposeLod() {
+    var L = st.geo.lod;
+    if (!L) return;
+    L.blocks.forEach(function (bl) { if (bl.hi) bl.hi.dispose(); if (bl.base) bl.base.dispose(); bl.hi = null; });
+    st.geo.lod = null;
   }
 
   /* Obrázok WMS cez celý terén a súradnice textúry vo vrcholoch. Vrcholy sú
@@ -3456,15 +3674,21 @@
     job.Z = new Float64Array(job.n);              // lokálne z terénu — budovy na ňom stoja
     var bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (var k = 0; k < job.n; k++) {
-      var z = job.H ? gr.toLocal(job.E[k], job.N[k], job.H[k])[2] : flat;
+      var off = job.use && !job.use[k];         // mimo pásu: len výplň, nekreslí sa
+      var z = job.H && !off ? gr.toLocal(job.E[k], job.N[k], job.H[k])[2] : flat;
+      if (isNaN(z)) z = flat;
       job.Z[k] = z;
       var v = ifcToWorld(base, job.xs[k], job.ys[k], z);
       pos[k * 3] = v.x; pos[k * 3 + 1] = v.y; pos[k * 3 + 2] = v.z;
+      if (off) continue;
       bb[0] = Math.min(bb[0], v.x); bb[1] = Math.min(bb[1], v.y); bb[2] = Math.min(bb[2], v.z);
       bb[3] = Math.max(bb[3], v.x); bb[4] = Math.max(bb[4], v.y); bb[5] = Math.max(bb[5], v.z);
     }
-    var idx = new Uint32Array((job.nx - 1) * (job.ny - 1) * 6), q = 0;
+    var C = job.cells, ncell = (job.nx - 1) * (job.ny - 1);
+    if (C) { ncell = 0; for (var q0 = 0; q0 < C.length; q0++) ncell += C[q0]; }
+    var idx = new Uint32Array(ncell * 6), q = 0;
     for (var j = 0; j < job.ny - 1; j++) for (var i = 0; i < job.nx - 1; i++) {
+      if (C && !C[j * (job.nx - 1) + i]) continue;
       var a = j * job.nx + i, c = a + job.nx;
       idx[q++] = a; idx[q++] = a + 1; idx[q++] = c; idx[q++] = a + 1; idx[q++] = c + 1; idx[q++] = c;
     }
@@ -3473,15 +3697,71 @@
     geo.setIndex(new T.BufferAttribute(idx, 1));
     if (job.uv) geo.setAttribute("uv", new T.BufferAttribute(job.uv, 2));
     geo.computeVertexNormals();
-    var map = null;
-    if (job.tex) {
-      map = job.tex.tagName === "CANVAS" ? new T.CanvasTexture(job.tex) : new T.Texture(job.tex);
-      map.colorSpace = T.SRGBColorSpace; map.anisotropy = 4; map.needsUpdate = true;
+    var aniso = Math.min(16, three.renderer.capabilities.getMaxAnisotropy ? three.renderer.capabilities.getMaxAnisotropy() : 4);
+    function makeTex(img) {
+      var map = img.tagName === "CANVAS" ? new T.CanvasTexture(img) : new T.Texture(img);
+      map.colorSpace = T.SRGBColorSpace; map.anisotropy = aniso; map.needsUpdate = true;
+      return map;
     }
-    var mat = new T.MeshLambertMaterial({ map: map, color: map ? 0xffffff : 0xCFC8B6, side: T.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
+    function terrainMat(img) {
+      var map = img ? makeTex(img) : null;
+      return new T.MeshLambertMaterial({ map: map, color: map ? 0xffffff : 0xCFC8B6, side: T.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
+    }
+    var mat = terrainMat(job.tex), lodBlocks = null;
+    if (job.tiles && job.tiles.length) {
+      // bloky s vlastnou podrobnou mapou: každý blok má svoje vrcholy (iné súradnice textúry),
+      // normály sa preberú zo spojitej siete, aby na hraniciach blokov nebolo vidieť švy
+      var nor = geo.attributes.normal.array, cpb = job.blockCells, cx = job.nx - 1, cy = job.ny - 1;
+      var byKey = {}, mats = [mat];
+      job.tiles.forEach(function (t) { byKey[t.i0 + "," + t.j0] = t; t.mi = mats.length; mats.push(terrainMat(t.tex)); });
+      var nv = 0, ni = 0, bi, bj;
+      for (bj = 0; bj < cy; bj += cpb) for (bi = 0; bi < cx; bi += cpb) {
+        var w = Math.min(cx, bi + cpb) - bi, h = Math.min(cy, bj + cpb) - bj;
+        nv += (w + 1) * (h + 1); ni += w * h * 6;   // horný odhad, nadbytok sa oreže
+      }
+      var P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 2), I = new Uint32Array(ni);
+      var g2 = new T.BufferGeometry(), ov = 0, oi = 0;
+      for (bj = 0; bj < cy; bj += cpb) for (bi = 0; bi < cx; bi += cpb) {
+        var i1 = Math.min(cx, bi + cpb), j1 = Math.min(cy, bj + cpb), t = byKey[bi + "," + bj], bw = i1 - bi + 1, start = oi, l = 0;
+        for (var jj = bj; jj <= j1; jj++) for (var ii = bi; ii <= i1; ii++, l++) {
+          var kk = jj * job.nx + ii, o = ov + l;
+          P[o * 3] = pos[kk * 3]; P[o * 3 + 1] = pos[kk * 3 + 1]; P[o * 3 + 2] = pos[kk * 3 + 2];
+          N[o * 3] = nor[kk * 3]; N[o * 3 + 1] = nor[kk * 3 + 1]; N[o * 3 + 2] = nor[kk * 3 + 2];
+          if (t) { U[o * 2] = t.uv[l * 2]; U[o * 2 + 1] = t.uv[l * 2 + 1]; }
+          else if (job.uv) { U[o * 2] = job.uv[kk * 2]; U[o * 2 + 1] = job.uv[kk * 2 + 1]; }
+        }
+        for (jj = 0; jj < j1 - bj; jj++) for (ii = 0; ii < i1 - bi; ii++) {
+          if (C && !C[(bj + jj) * cx + bi + ii]) continue;
+          var a2 = ov + jj * bw + ii, c2 = a2 + bw;
+          I[oi++] = a2; I[oi++] = a2 + 1; I[oi++] = c2; I[oi++] = a2 + 1; I[oi++] = c2 + 1; I[oi++] = c2;
+        }
+        if (oi > start) g2.addGroup(start, oi - start, t ? t.mi : 0);
+        ov += l;
+      }
+      g2.setAttribute("position", new T.BufferAttribute(P, 3));
+      g2.setAttribute("normal", new T.BufferAttribute(N, 3));
+      g2.setAttribute("uv", new T.BufferAttribute(U, 2));
+      g2.setIndex(new T.BufferAttribute(I.slice(0, oi), 1));
+      geo.dispose(); geo = g2; mat = mats;
+      // stred a polomer bloku vo svete — podľa nich sa vyberá, ktorý blok spresniť
+      var lodBlocks = job.tiles.map(function (t) {
+        t.mat = mats[t.mi]; t.base = t.mat.map; t.hi = null;
+        var c0 = new T.Vector3(), c1 = new T.Vector3(), k0 = t.j0 * job.nx + t.i0, k1 = t.j1 * job.nx + t.i1;
+        c0.fromArray(pos, k0 * 3); c1.fromArray(pos, k1 * 3);
+        var k2 = t.j0 * job.nx + t.i1, k3 = t.j1 * job.nx + t.i0, c2 = new T.Vector3().fromArray(pos, k2 * 3), c3 = new T.Vector3().fromArray(pos, k3 * 3);
+        t.c = c0.clone().add(c1).add(c2).add(c3).multiplyScalar(0.25);
+        t.r = Math.max(t.c.distanceTo(c0), t.c.distanceTo(c1), t.c.distanceTo(c2), t.c.distanceTo(c3)) + 30;
+        return t;
+      });
+    }
     if (st.geo.mesh) removeTerrain();
     var mesh = new T.Mesh(geo, mat);
+    if (job.lod && lodBlocks) {
+      st.geo.lod = Object.assign(job.lod, { blocks: lodBlocks, makeTex: makeTex });
+      if (!three.lodHook) { three.lodHook = true; three.controls.addEventListener("change", scheduleLod); }
+      scheduleLod();
+    }
     mesh.renderOrder = -1;
     three.scene.add(mesh);
     st.geo.mesh = mesh;
@@ -3494,7 +3774,7 @@
     applyMaterials();
     st.sec.prof = null;
     refreshSection();
-    setGeoStatus((job.H ? "Terén je hotový" : "Plocha je hotová") + " — " + job.nx + " × " + job.ny + " bodov, " +
+    setGeoStatus((job.H ? "Terén je hotový" : "Plocha je hotová") + " — " + (job.cells ? "pás okolo trasy, " + job.used + " bodov po " + (+job.g.sx.toFixed(1)) + " m" : job.nx + " × " + job.ny + " bodov") + ", " +
       (job.land === "SK" ? "Slovensko" : "Česko") + ". " + job.notes.join(" · "), job.attr.join(" · "));
   }
 
@@ -3593,6 +3873,8 @@
     ts.sort(function (p, q) { return p - q; });
     for (var i = 0; i < ts.length - 1; i++) {
       if (ts[i + 1] - ts[i] < 1e-9) continue;
+      var tm = (ts[i] + ts[i + 1]) / 2;
+      if (!onTerrain(job, ax + (bx - ax) * tm, ay + (by - ay) * tm)) continue;
       put(ax + (bx - ax) * ts[i], ay + (by - ay) * ts[i]);
       put(ax + (bx - ax) * ts[i + 1], ay + (by - ay) * ts[i + 1]);
     }
@@ -3615,7 +3897,7 @@
         if (out.length > 1 && Math.abs(a[0] - z[0]) < 1e-6 && Math.abs(a[1] - z[1]) < 1e-6) out.pop();
         return out;
       }).filter(function (r) { return r.length >= 3; });
-      if (!rings.length) return;
+      if (!rings.length || !rings[0].some(function (p) { return onTerrain(job, p[0], p[1]); })) return;
       var zb = Infinity;
       rings.forEach(function (r) { r.forEach(function (p) { zb = Math.min(zb, groundZ(job, p[0], p[1])); }); });
       var zt = NaN, a = f.attributes || {}, p0 = rings[0][0];
@@ -3777,7 +4059,7 @@
     P.list.forEach(function (pc) {
       if (!pc.label) return;
       var q = parcelLoc(pc.ref);
-      if (q[0] < X0 || q[0] > X1 || q[1] < Y0 || q[1] > Y1) return;
+      if (q[0] < X0 || q[0] > X1 || q[1] < Y0 || q[1] > Y1 || !onTerrain(job, q[0], q[1])) return;
       var el = document.createElement("div");
       el.className = "md-parc"; el.textContent = pc.label;
       var lab = new Lib.Label(el);
@@ -4251,6 +4533,7 @@
           '<button class="linkbtn" id="mgKnReset">pôvodné</button></span></label>' : "") +
         "<label>budovy " + sel("mgBld", o.buildings, [["off", "bez budov"], ["on", "3D budovy (RÚIAN / ZBGIS)"]]) + "</label>" +
         "<label>terén " + sel("mgTer", o.terrain, [["dem", "DMR 5G / DMR 5.0 (ČÚZK / ÚGKK)"], ["world", "Terrarium (~30 m)"], ["flat", "rovina pod modelom"]]) + "</label>" +
+        "<label>tvar " + sel("mgShape", o.shape, [["corridor", "pás okolo trasy / modelov"], ["box", "celý obdĺžnik"]]) + "</label>" +
         "<label>oblasť " + sel("mgMargin", o.margin, [[100, "±100 m okolo modelov"], [250, "±250 m"], [500, "±500 m"], [1000, "±1 km"], [2000, "±2 km"]]) + "</label>" +
         '<label>priehľadnosť <input id="mgOp" type="range" min="0.2" max="1" step="0.05" value="' + o.opacity + '"></label>' +
       "</div>" +
@@ -4303,10 +4586,12 @@
       else if (id === "mgKn") { o.kataster = e.target.value; renderGeo(); }
       else if (id === "mgKuAl") st.geo.kuAl = +e.target.value;
       else if (id === "mgMargin") o.margin = +e.target.value;
+      else if (id === "mgShape") o.shape = e.target.value;
       else if (id === "mgShow") {
         st.geo.mesh.visible = e.target.checked;
         if (st.geo.bld) st.geo.bld.visible = e.target.checked;
         if (st.geo.knv) { st.geo.knv.visible = e.target.checked; parcelLabels(); }
+        scheduleLod();
         st.sec.prof = null; refreshSection(); renderGeo(); requestRender();
       }
       else if (id === "mgShowB") { st.geo.bld.visible = e.target.checked; requestRender(); }
