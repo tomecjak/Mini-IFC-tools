@@ -80,3 +80,33 @@ Pyodide. Samotná knižnica má desiatky kilobajtov. Jej závislosť `xmlschema`
 Verzia v skripte (`VERSION`) musí sedieť s wasm zostavou IfcOpenShellu
 (`WHEEL_URL` v `js/validate-pyodide.js`) — IfcTester volá `ifcopenshell.util.*`,
 ktorého API sa medzi verziami mení. Pri zmene jednej treba zmeniť aj druhú.
+
+## build-pset-registry.py → js/ifc-psets.js
+
+Štandardné sady vlastností a veličín (`Pset_…`, `Qto_…`) pre nástroj **ids**:
+našepkávanie sád a vlastností, dátové typy, povolené hodnoty a kontrola, či sada
+k triede z použiteľnosti patrí. Súbor `js/ifc-psets.js` **negenerujte ručne**:
+
+```
+python3 vendor/build-pset-registry.py              # stiahne šablóny a zapíše js/ifc-psets.js
+python3 vendor/build-pset-registry.py --src DIR    # použije už stiahnuté Pset_*.ifc z DIR
+```
+
+Zdroj sú oficiálne šablóny sád vlastností buildingSMART (IfcPropertySetTemplate)
+pre IFC2X3, IFC4 ADD2 TC1 a IFC4X3 ADD2 tak, ako ich v repozitári
+[IfcOpenShell](https://github.com/IfcOpenShell/IfcOpenShell) distribuuje
+`ifcopenshell/util/schema/Pset_*.ifc` (verzia je v skripte, `TAG`). Do registra
+sa preberajú len názvy, priradenie k triedam, dátové typy a povolené hodnoty,
+nie popisy. Pri vlastnostiach IFC 4.3 sa odvodí URI v tvare bSDD
+(`identifier.buildingsmart.org`).
+
+### Prečo nie bSDD
+
+API bSDD posiela hlavičky CORS len vlastnej doméne a obmedzuje počet dopytov
+(približne 3 za minútu). Väzbu sada → trieda vedie len pri triedach, takže
+snímka by trvala hodiny, a pokrýva iba IFC 4.3.
+
+### Aktualizácia
+
+Zmeňte `TAG` v skripte a spustite ho. Výsledok (~340 kB) sa načíta iba so stránkou,
+za behu sa nič nesťahuje.

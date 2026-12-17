@@ -28,6 +28,35 @@
   var WASM_PATH = "https://cdn.jsdelivr.net/npm/web-ifc@0.0.77/";
   // farby modelov v režime „farba podľa modelu“ — dobre rozlíšiteľné aj vedľa seba
   var MODEL_COLORS = ["#2F6FB0", "#C2571A", "#2E8B57", "#8E44AD", "#B8860B", "#C0392B", "#16A085", "#5D6D7E"];
+  /* Farby tried pri zobrazení „podľa triedy“ — bežné triedy majú pevnú farbu,
+     ostatné dostanú farbu odvodenú z názvu (vždy rovnakú). Vlastné farby,
+     ktoré si používateľ nastaví, sa pamätajú v prehliadači. */
+  var CLASS_COLORS = {
+    IFCWALL: "#C9B79C", IFCWALLSTANDARDCASE: "#C9B79C", IFCCURTAINWALL: "#7FB2D9",
+    IFCSLAB: "#9E9E9E", IFCROOF: "#B5543C", IFCBEAM: "#D08A2E", IFCCOLUMN: "#4F7CAC",
+    IFCMEMBER: "#B07D48", IFCPLATE: "#8DA9C4", IFCFOOTING: "#7D7461", IFCPILE: "#6B5E4B",
+    IFCWINDOW: "#76C7E8", IFCDOOR: "#8C5A3C", IFCSTAIR: "#A3876A", IFCSTAIRFLIGHT: "#A3876A",
+    IFCRAMP: "#A3876A", IFCRAMPFLIGHT: "#A3876A", IFCRAILING: "#5C6B73", IFCCOVERING: "#D9CBA3",
+    IFCBUILDINGELEMENTPROXY: "#9B8EC4", IFCFURNISHINGELEMENT: "#C48E9B", IFCFURNITURE: "#C48E9B",
+    IFCSPACE: "#BFE3C0", IFCOPENINGELEMENT: "#E8D36A", IFCSITE: "#8DB37A", IFCGEOGRAPHICELEMENT: "#8DB37A",
+    IFCPIPESEGMENT: "#2E8B57", IFCPIPEFITTING: "#2E8B57", IFCDUCTSEGMENT: "#5A8FCF", IFCDUCTFITTING: "#5A8FCF",
+    IFCCABLESEGMENT: "#E07B39", IFCCABLECARRIERSEGMENT: "#E07B39", IFCFLOWTERMINAL: "#3A9C9C",
+    IFCEARTHWORKSFILL: "#B89A6A", IFCEARTHWORKSCUT: "#8A6E4B", IFCPAVEMENT: "#5F5F5F", IFCCOURSE: "#7A7A7A",
+    IFCKERB: "#B0B0B0", IFCSIGN: "#D6453D", IFCSIGNAL: "#D6453D", IFCTRACKELEMENT: "#6E5A4A", IFCRAIL: "#4A4A4A",
+    IFCREINFORCINGBAR: "#B33A3A", IFCREINFORCINGMESH: "#B33A3A", IFCTENDON: "#B33A3A",
+    IFCBEARING: "#4F4F7A", IFCBRIDGE: "#9E9E9E", IFCANNOTATION: "#555555"
+  };
+  function autoClassColor(cls) {
+    if (CLASS_COLORS[cls]) return CLASS_COLORS[cls];
+    var h = 0;
+    for (var i = 0; i < cls.length; i++) h = (h * 31 + cls.charCodeAt(i)) >>> 0;
+    var hue = h % 360, s = 38 + (h >> 9) % 20, l = 48 + (h >> 14) % 14;
+    // HSL → hex
+    s /= 100; l /= 100;
+    var k = function (n) { return (n + hue / 30) % 12; }, a = s * Math.min(l, 1 - l);
+    var f = function (n) { return Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1))))); };
+    return "#" + [f(0), f(8), f(4)].map(function (x) { return (x < 16 ? "0" : "") + x.toString(16); }).join("").toUpperCase();
+  }
   var HILITE = 0xF2A900;           // vybraný prvok
   var AXIS_COLOR = 0xD0216A;       // os trasy
   var MEAS_COLOR = 0x0B7A75;       // meranie
@@ -55,7 +84,8 @@
   // kvalita kreslenia: segs = počet úsečiek na kružnicu pri teselácii web-ifc
   // (predvolene 12 — oblé prvky sú hranaté), ss = najmenšie prevzorkovanie plátna
   // (2 = aj na bežnom monitore sa kreslí v dvojnásobnom rozlíšení a zmenšuje sa)
-  var QUALITY = { high: { segs: 36, ss: 2 }, fast: { segs: 12, ss: 1 } };
+  // Používa sa vždy vysoká kvalita (prepínač bol odstránený).
+  var QUALITY = { high: { segs: 36, ss: 2 } };
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -118,11 +148,12 @@
     sel: null,           // { m, id }
     hidden: new Set(),   // "uid:id" skryté prvky
     isolate: null,       // Set "uid:id" — zobrazené len tieto
-    colorMode: "file",   // file | model
+    colorMode: readPref("md.colorMode", "file"),   // file | model | class
+    clsColors: (function () { try { return JSON.parse(readPref("md.clsColors", "{}")) || {}; } catch (e) { return {}; } })(),
     ghost: false,
     sideOpen: readPref("md.side", "1") === "1",   // panel vlastností
     split: readPref("md.split", "0") === "1",     // rez / profil vedľa 3D pohľadu (široké monitory)
-    quality: readPref("md.quality", "high") === "fast" ? "fast" : "high",   // kvalita kreslenia (QUALITY)
+    quality: "high",     // kvalita kreslenia (QUALITY) — vždy vysoká
     geo: {
       georef: null,      // súradnice projektu ↔ mapa (js/ifc-geo.js)
       manual: false,     // georeferencovanie zadané ručne — nové modely ho neprepíšu
@@ -149,7 +180,7 @@
   // =========================================================================
   //  Scéna
   // =========================================================================
-  // pomer pixelov plátna — pri vysokej kvalite aj prevzorkovanie (vyhladí hrany)
+  // pomer pixelov plátna — vždy aspoň dvojnásobné prevzorkovanie (vyhladí hrany)
   function pixelRatio() {
     var d = window.devicePixelRatio || 1;
     return Math.min(Math.max(d, QUALITY[st.quality].ss), 3);
@@ -191,6 +222,7 @@
 
     new ResizeObserver(resize).observe(host);
     wireViewport();
+    initCube(host);
     resize();
   }
 
@@ -202,6 +234,7 @@
       renderPending = false;
       three.renderer.render(three.scene, three.camera);
       three.labels.render(three.scene, three.camera);
+      updateCube();
     });
   }
   function resize() {
@@ -291,7 +324,7 @@
       var schema = api.GetModelSchema(modelID) || "";
       var m = {
         uid: ++st.uid, name: file.name, file: file, size: file.size, modelID: modelID, schema: schema, segs: segs,
-        color: MODEL_COLORS[(st.uid - 1) % MODEL_COLORS.length], visible: true,
+        color: savedModelColor(file.name) || MODEL_COLORS[(st.uid - 1) % MODEL_COLORS.length], visible: true,
         group: new T.Group(), chunks: [], products: new Map(), classes: new Map(), alignments: [],
         Mi: new T.Matrix4(), bbox: new T.Box3()
       };
@@ -419,7 +452,7 @@
       var m = {
         uid: ++st.uid, name: file.name, file: file, size: file.size, modelID: null,
         schema: "LandXML" + (d.version ? " " + d.version : ""), lx: d,
-        color: MODEL_COLORS[(st.uid - 1) % MODEL_COLORS.length], visible: true,
+        color: savedModelColor(file.name) || MODEL_COLORS[(st.uid - 1) % MODEL_COLORS.length], visible: true,
         group: new T.Group(), chunks: [], products: new Map(), classes: new Map(), alignments: [],
         Mi: new T.Matrix4(), bbox: new T.Box3(), map: null
       };
@@ -581,7 +614,6 @@
       buildAxis(m, a);
       m.alignments.push(a);
     });
-    m.names = null;
     m.bbox.setFromObject(m.group);
     if (reopen >= 0 && m.alignments[reopen]) openSection(m, m.alignments[reopen]);
   }
@@ -1023,16 +1055,50 @@
     requestRender();
   }
 
+  /* Jednotná farba bloku podľa režimu — null = farby zo súboru (vertex colors). */
+  function flatColor(m, cls) {
+    if (st.colorMode === "model" || (st.colorMode === "class" && m.isTerrain)) return m.color;
+    if (st.colorMode === "class") return classColor(cls);
+    return null;
+  }
+  function classColor(cls) { return st.clsColors[cls] || autoClassColor(cls || ""); }
+  function savedModelColor(name) { return readPref("md.color." + name, null); }
+
+  function setColorMode(mode) {
+    // pri farbách podľa triedy sa rozbalí zoznam tried — tam sa farby menia
+    if (mode === "class" && st.colorMode !== "class") st.models.forEach(function (m) { m.clsOpen = true; });
+    st.colorMode = mode;
+    writePref("md.colorMode", mode);
+    applyMaterials(); syncToolbar(); drawSection(); renderLeft();
+  }
+  function setModelColor(m, hex) {
+    m.color = hex.toUpperCase();
+    writePref("md.color." + m.name, m.color);
+    if (st.colorMode !== "model") { setColorMode("model"); return; }
+    applyMaterials(); drawSection(); renderLeft(); renderSide();
+  }
+  function setClassColor(cls, hex) {
+    st.clsColors[cls] = hex.toUpperCase();
+    writePref("md.clsColors", JSON.stringify(st.clsColors));
+    applyMaterials(); drawSection(); renderLeft();
+  }
+  function resetClassColors() {
+    st.clsColors = {};
+    writePref("md.clsColors", "{}");
+    applyMaterials(); drawSection(); renderLeft();
+  }
+
   function applyMaterials() {
     var T = Lib.T;
     st.models.forEach(function (m) {
       m.chunks.forEach(function (ch) {
         var mat = ch.mesh.material;
-        mat.vertexColors = st.colorMode === "file";
-        mat.color = new T.Color(st.colorMode === "model" ? m.color : 0xffffff);
+        var flat = flatColor(m, ch.cls);
+        mat.vertexColors = !flat;
+        mat.color = new T.Color(flat || 0xffffff);
         var transp = st.ghost || ch.transparent;
         mat.transparent = transp;
-        mat.opacity = st.ghost ? 0.18 : (ch.transparent && st.colorMode === "model" ? 0.4 : 1);
+        mat.opacity = st.ghost ? 0.18 : (ch.transparent && flat ? 0.4 : 1);
         mat.depthWrite = !transp;
         mat.clippingPlanes = three.clip.length ? three.clip : null;
         mat.needsUpdate = true;
@@ -1066,13 +1132,18 @@
       three.hilite = null;
     }
   }
-  function showHilite(m, p) {
+  function showHilite(m, ps) {
     clearHilite();
     var T = Lib.T, arr = [];
-    p.parts.forEach(function (pt) {
-      var P = pt.ch.posA, I = pt.ch.idxA;
-      for (var i = pt.start; i < pt.start + pt.count; i++) { var v = I[i] * 3; arr.push(P[v], P[v + 1], P[v + 2]); }
+    ps = [].concat(ps);
+    ps.forEach(function (p) {
+      if (ps.length > 1 && !productShown(m, p)) return;      // skryté časti celku sa nezvýraznia
+      p.parts.forEach(function (pt) {
+        var P = pt.ch.posA, I = pt.ch.idxA;
+        for (var i = pt.start; i < pt.start + pt.count; i++) { var v = I[i] * 3; arr.push(P[v], P[v + 1], P[v + 2]); }
+      });
     });
+    if (!arr.length) return;
     var geo = new T.BufferGeometry();
     geo.setAttribute("position", new T.Float32BufferAttribute(arr, 3));
     geo.computeVertexNormals();
@@ -1090,16 +1161,20 @@
     opts = opts || {};
     if (st.parc) clearParcel();
     if (!m || id == null) {
-      st.sel = null; clearHilite(); renderSide(); drawSection(); requestRender(); return;
+      st.sel = null; clearHilite(); renderSide(); drawSection(); requestRender(); treeReveal(); return;
     }
-    var p = m.products.get(id);
     st.sel = { m: m, id: id };
-    if (p) showHilite(m, p); else clearHilite();
-    if (opts.focus && p) focusBox(boxOfProduct(m, p));
-    else if (p) orbitAround(boxOfProduct(m, p).getCenter(new Lib.T.Vector3()));
+    // celok (IfcBridgePart, podlažie, zostava…) = všetky prvky s geometriou pod ním
+    var ps = selProducts(m, id);
+    if (ps.length) showHilite(m, ps); else clearHilite();
+    var box = ps.length ? boxOfProducts(m, ps) : null;
+    if (box && !box.isEmpty()) {
+      if (opts.focus) focusBox(box); else orbitAround(box.getCenter(new Lib.T.Vector3()));
+    }
     renderSide();
     drawSection();
     requestRender();
+    treeReveal();
   }
 
   /* Označený prvok sa stane stredom otáčania: cieľ kamery sa k nemu plynulo
@@ -1115,6 +1190,45 @@
       ctl.update();
       orbitAnim = k < 1 ? requestAnimationFrame(step) : 0;
     })();
+  }
+
+  /* Prvky s geometriou, ktoré patria k entite #id: ona sama a všetko, čo je pod
+     ňou v priestorovej štruktúre či rozklade (IfcRelAggregates, IfcRelNests,
+     IfcRelContainedInSpatialStructure). */
+  function selIds(m, id) {
+    if (!m.lx && m.modelID != null) {
+      try { buildTree(m); } catch (e) { console.warn(e); }
+      if (m.tree) { var d = treeDesc(m, "e" + id); if (d.length) return d; }
+    }
+    return m.products.has(id) ? [id] : [];
+  }
+  function selProducts(m, id) {
+    return selIds(m, id).map(function (i) { return m.products.get(i); }).filter(Boolean);
+  }
+  function boxOfProducts(m, ps) {
+    var box = new Lib.T.Box3();
+    ps.forEach(function (p) { if (productShown(m, p)) box.union(boxOfProduct(m, p)); });
+    if (box.isEmpty()) ps.forEach(function (p) { box.union(boxOfProduct(m, p)); });
+    return box;
+  }
+  /* Izolácia skupiny: rovnaká skupina znova → zrušiť. */
+  function sameIsolation(keys) {
+    if (!st.isolate || st.isolate.size !== keys.length) return false;
+    for (var i = 0; i < keys.length; i++) if (!st.isolate.has(keys[i])) return false;
+    return true;
+  }
+  function isolateIds(m, ids) {
+    var keys = ids.map(function (i) { return key(m, i); });
+    if (!keys.length) return;
+    st.isolate = sameIsolation(keys) ? null : new Set(keys);
+    rebuildIndices(); renderSide(); syncToolbar();
+    if (st.isolate) {
+      var box = boxOfProducts(m, ids.map(function (i) { return m.products.get(i); }).filter(Boolean));
+      if (!box.isEmpty()) focusBox(box);
+    }
+    if (st.sel) { var sp = selProducts(st.sel.m, st.sel.id); if (sp.length) showHilite(st.sel.m, sp); else clearHilite(); }
+    treeSyncChecks();
+    requestRender();
   }
 
   function boxOfProduct(m, p) {
@@ -1186,6 +1300,102 @@
       if (I[R[mid].start] <= vtx) lo = mid; else hi = mid - 1;
     }
     return R[lo] ? R[lo].id : null;
+  }
+
+  // ---- 3D kocka (navigácia pohľadu) ----------------------------------------
+  /* Kocka v rohu 3D pohľadu sa otáča spolu s kamerou. Klik na stenu = pohľad
+     kolmo na ňu, na hranu alebo roh = pohľad zošikma. Os scény: Y hore,
+     sever projektu (+Y v IFC) je −Z, východ (+X v IFC) je +X.
+     Kreslí sa cez CSS 3D — stena je mriežka 3 × 3: stred, hrany a rohy. */
+  var CUBE_HALF = 27;
+  var CUBE_FACES = [
+    // n = normála, up = smer „hore“ na stene pri pohľade zvonku
+    { n: [0, 1, 0],  up: [0, 0, -1], label: "TOP",    k: "top",   tip: "zhora (pôdorys)" },
+    { n: [0, -1, 0], up: [0, 0, 1],  label: "BOTTOM", k: "bot",   tip: "zdola" },
+    { n: [0, 0, 1],  up: [0, 1, 0],  label: "FRONT",  k: "front", tip: "spredu (od juhu)" },
+    { n: [0, 0, -1], up: [0, 1, 0],  label: "BACK",   k: "back",  tip: "zozadu (od severu)" },
+    { n: [1, 0, 0],  up: [0, 1, 0],  label: "RIGHT",  k: "right", tip: "sprava (od východu)" },
+    { n: [-1, 0, 0], up: [0, 1, 0],  label: "LEFT",   k: "left",  tip: "zľava (od západu)" }
+  ];
+  function v3cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function initCube(host) {
+    var H = CUBE_HALF, html = "";
+    CUBE_FACES.forEach(function (f) {
+      var N = f.n, U = v3cross(f.up, N), V = f.up.map(function (x) { return -x; });
+      var mtx = [U[0], U[1], U[2], 0, V[0], V[1], V[2], 0, N[0], N[1], N[2], 0, N[0] * H, N[1] * H, N[2] * H, 1];
+      var cells = "";
+      for (var j = 0; j < 3; j++) for (var i = 0; i < 3; i++) {
+        var d = [0, 1, 2].map(function (k) { return N[k] + (i - 1) * U[k] + (j - 1) * V[k]; });
+        var kind = i === 1 && j === 1 ? "f" : (i === 1 || j === 1 ? "e" : "c");
+        var tip = kind === "f" ? "Pohľad " + f.tip : kind === "e" ? "Pohľad na hranu" : "Pohľad na roh";
+        cells += '<div class="vc__c vc__c--' + kind + '" data-d="' + d.join(",") + '" title="' + tip + '">' +
+          (kind === "f" ? "<span>" + f.label + "</span>" : "") + "</div>";
+      }
+      html += '<div class="vc__f vc__f--' + f.k + '" style="transform:matrix3d(' + mtx.join(",") + ')">' + cells + "</div>";
+    });
+    var box = document.createElement("div");
+    box.className = "vc";
+    box.innerHTML =
+      '<div class="vc__stage"><div class="vc__cube" id="mdCubeIn">' + html +
+        '<div class="vc__ring" style="transform:matrix3d(1,0,0,0, 0,0,1,0, 0,-1,0,0, 0,' + (-H - 3) + ',0,1)">' +
+          '<span class="vc__d vc__d--n" title="Sever projektu (+Y v IFC)">N</span>' +
+          '<span class="vc__d vc__d--s">S</span><span class="vc__d vc__d--e">E</span><span class="vc__d vc__d--w">W</span></div>' +
+      "</div></div>" +
+      '<button class="vc__home" title="Domov — celý model v 3D axonometrii (F = celý model z aktuálneho smeru)" aria-label="Domov — celý model v 3D">' +
+        '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 7.6 8 2.6l5.8 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M3.8 6.6V13.4h3V10h2.4v3.4h3V6.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>';
+    host.appendChild(box);
+    box.addEventListener("click", function (e) {
+      if (e.target.closest(".vc__home")) { focusBox(visibleBox(), new Lib.T.Vector3(1, 0.8, 1)); return; }
+      var c = e.target.closest("[data-d]"); if (!c) return;
+      var d = c.getAttribute("data-d").split(",").map(Number);
+      viewFrom(new Lib.T.Vector3(d[0], d[1], d[2]));
+    });
+    // roh a hrana patria viacerým stenám — zvýraznia sa všetky ich časti (rovnaký smer)
+    function hot(d) {
+      Array.prototype.forEach.call(box.querySelectorAll(".vc__c.is-hot"), function (c) { c.classList.remove("is-hot"); });
+      if (d) Array.prototype.forEach.call(box.querySelectorAll('.vc__c[data-d="' + d + '"]'), function (c) { c.classList.add("is-hot"); });
+    }
+    box.addEventListener("mouseover", function (e) { var c = e.target.closest(".vc__c"); hot(c ? c.getAttribute("data-d") : null); });
+    box.addEventListener("mouseleave", function () { hot(null); });
+    // kocka nesmie pustiť udalosti do 3D pohľadu (výber, otáčanie)
+    ["pointerdown", "dblclick", "wheel"].forEach(function (t) {
+      box.addEventListener(t, function (e) { e.stopPropagation(); });
+    });
+    three.cube = box.querySelector("#mdCubeIn");
+    updateCube();
+  }
+  function updateCube() {
+    if (!three || !three.cube) return;
+    var cam = three.camera;
+    cam.updateMatrixWorld();
+    var e = cam.matrixWorldInverse.elements;
+    // svet → kamera (len otočenie), os Y v CSS smeruje dole
+    three.cube.style.transform = "matrix3d(" + [e[0], -e[1], e[2], 0, e[4], -e[5], e[6], 0, e[8], -e[9], e[10], 0, 0, 0, 0, 1]
+      .map(function (x) { return Math.abs(x) < 1e-10 ? 0 : x; }).join(",") + ")";
+  }
+  /* Plynulé otočenie kamery okolo stredu otáčania do smeru dir (od stredu ku kamere). */
+  var cubeAnim = 0;
+  function viewFrom(dir) {
+    if (!three) return;
+    var T = Lib.T, ctl = three.controls, cam = three.camera;
+    var to = dir.clone().normalize();
+    // presne zhora / zdola: malý odklon, aby bol sever hore a kamera sa nepreklopila
+    if (Math.abs(to.x) < 1e-6 && Math.abs(to.z) < 1e-6) to.set(0, Math.sign(to.y), 5e-4).normalize();
+    var off = cam.position.clone().sub(ctl.target), dist = off.length();
+    var from = off.normalize();
+    var q = new T.Quaternion().setFromUnitVectors(from, to), id = new T.Quaternion(), qt = new T.Quaternion();
+    var t0 = performance.now();
+    cancelAnimationFrame(cubeAnim); cancelAnimationFrame(orbitAnim);
+    (function step() {
+      var k = Math.min(1, (performance.now() - t0) / 350), s = k * (2 - k);
+      qt.slerpQuaternions(id, q, s);
+      var d = k < 1 ? from.clone().applyQuaternion(qt) : to;
+      cam.position.copy(ctl.target).addScaledVector(d, dist);
+      ctl.update();
+      requestRender();
+      cubeAnim = k < 1 ? requestAnimationFrame(step) : 0;
+    })();
   }
 
   function wireViewport() {
@@ -2020,11 +2230,12 @@
   function fromScr(V, x, y) { return [(x - sec2d.w / 2) / V.s + V.cu, -(y - sec2d.h / 2) / V.s + V.cv]; }
 
   function itemColor(it, a) {
-    var c = st.colorMode === "model" ? hexRgb(it.m.color) : (it.color || [0.6, 0.6, 0.6]).map(function (x) { return x * 255; });
+    var c = itemRgb(it);
     return "rgba(" + Math.round(c[0]) + "," + Math.round(c[1]) + "," + Math.round(c[2]) + "," + a + ")";
   }
   function strokeColor(it) {
-    var c = st.colorMode === "model" ? hexRgb(it.m.color) : (it.color || [0.4, 0.4, 0.4]).map(function (x) { return x * 255; });
+    var fl = flatColor(it.m, it.cls);
+    var c = fl ? hexRgb(fl) : (it.color || [0.4, 0.4, 0.4]).map(function (x) { return x * 255; });
     return "rgb(" + c.map(function (x) { return Math.round(x * 0.55); }).join(",") + ")";
   }
   function hexRgb(h) { var n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
@@ -2896,7 +3107,8 @@
     return best;
   }
   function itemRgb(it) {
-    return st.colorMode === "model" ? hexRgb(it.m.color) : (it.color || [0.6, 0.6, 0.6]).map(function (x) { return x * 255; });
+    var fl = flatColor(it.m, it.cls);
+    return fl ? hexRgb(fl) : (it.color || [0.6, 0.6, 0.6]).map(function (x) { return x * 255; });
   }
   /* Obrysy prvkov rezu/profilu do DXF; tx, ty prevádzajú súradnice do výkresu. */
   function dxfItems(dx, items, tx, ty) {
@@ -4737,8 +4949,6 @@
   }
 
   function renderAll() {
-    search = { q: "", hits: [], at: -1 };
-    $("mdHits").textContent = "";
     renderChips();
     renderLeft();
     renderSide();
@@ -4775,7 +4985,8 @@
       html += '<div class="mdm' + (m.visible ? "" : " is-off") + '" data-m="' + m.uid + '">' +
         '<div class="mdm__h">' +
           '<input type="checkbox" class="mdm__vis" title="zobraziť / skryť model"' + (m.visible ? " checked" : "") + ">" +
-          '<span class="mdm__sw" style="background:' + m.color + '"></span>' +
+          '<label class="mdm__sw mdm__pick" style="background:' + m.color + '" title="Zmeniť farbu modelu (zobrazenie podľa modelu)">' +
+            '<input type="color" class="mdm__col" value="' + m.color.toLowerCase() + '"></label>' +
           '<span class="mdm__n" title="' + esc(m.name) + '">' + esc(m.name) + "</span>" +
           '<button class="mdm__x" title="zavrieť model" data-rm="1">×</button>' +
         "</div>" +
@@ -4786,9 +4997,15 @@
                     lxNotes(m).length + "</span>" : "")
                 : m.products.size.toLocaleString("sk-SK") + " prvkov") +
           (m.map ? " · E " + fmt(m.map.e, 1) + " N " + fmt(m.map.n, 1) : "") + "</div>" +
-        '<details class="mdm__cls"><summary>triedy (' + cls.length + ')</summary><div class="mdm__list">' +
+        (m.lx ? "" : '<details class="mdm__cls mdm__tree"' + (m.treeShown ? " open" : "") + '><summary>štruktúra</summary>' +
+          '<div class="mdm__list tn__body">' + (m.treeShown ? treeHTML(m) : "") + "</div></details>") +
+        '<details class="mdm__cls mdm__clsl"' + (m.clsOpen ? " open" : "") + '><summary>triedy (' + cls.length + ')' +
+          (st.colorMode === "class" && Object.keys(st.clsColors).length ? ' <button class="linkbtn mdm__creset" title="Vrátiť predvolené farby tried">pôvodné farby</button>' : "") +
+          '</summary><div class="mdm__list">' +
           cls.map(function (c) {
             return '<label class="tf"><input type="checkbox" class="mdm__c" data-c="' + esc(c[0]) + '"' + (c[1].visible ? " checked" : "") + ">" +
+              (st.colorMode === "class" ? '<span class="mdm__sw mdm__pick" style="background:' + classColor(c[0]) + '" title="Zmeniť farbu triedy">' +
+                '<input type="color" class="mdm__ccol" data-c="' + esc(c[0]) + '" value="' + classColor(c[0]).toLowerCase() + '"></span>' : "") +
               '<span class="tf__n">' + esc(prettyCls(c[0])) + '</span><span class="tf__c">' + c[1].n.toLocaleString("sk-SK") + "</span></label>";
           }).join("") +
         "</div></details>";
@@ -4808,6 +5025,260 @@
       html += "</div>";
     });
     $("mdLeft").innerHTML = html;
+    Array.prototype.forEach.call($("mdLeft").querySelectorAll("input[data-mix]"), function (cb) { cb.indeterminate = true; });
+  }
+
+  // ---- strom priestorovej štruktúry IFC ------------------------------------
+  /* IfcProject → IfcSite → IfcBuilding → IfcBuildingStorey → prvky. Skladá sa
+     z IfcRelAggregates / IfcRelNests (rozklad) a IfcRelContainedInSpatialStructure
+     (prvky v priestore; v strome zoskupené podľa triedy). Zostaví sa až pri
+     prvom rozbalení — pri veľkých modeloch to chvíľu trvá. Uzly sa kľúčujú
+     reťazcom: "e123" = entita #123, "g123|IFCWALL" = skupina prvkov triedy
+     v kontajneri #123, "u" = prvky mimo štruktúry. */
+  var TREE_LIM = 200;   // koľko detí uzla sa vykreslí naraz
+
+  function buildTree(m) {
+    if (m.tree) return m.tree;
+    var R = reader(m.modelID);
+    var t = { roots: [], kids: new Map(), parent: new Map(), cls: new Map(), names: new Map(), desc: new Map() };
+    m.tree = t;
+    m.treeOpen = m.treeOpen || new Set();
+    m.treeLim = new Map();
+    function ref(x) { return x && x.value != null ? x.value : null; }
+    function refs(x) { return (Array.isArray(x) ? x : []).map(ref).filter(function (i) { return i != null; }); }
+    function kidsOf(k) {
+      var o = t.kids.get(k);
+      if (!o) { o = []; t.kids.set(k, o); }
+      return o;
+    }
+    function clsOf(id) {
+      var c = t.cls.get(id);
+      if (c === undefined) {
+        try { c = typeName(api.GetLineType(m.modelID, id)); } catch (e) { c = ""; }
+        t.cls.set(id, c);
+      }
+      return c;
+    }
+    function link(pk, ck) {
+      if (t.parent.has(ck) || pk === ck) return;
+      t.parent.set(ck, pk);
+      kidsOf(pk).push(ck);
+    }
+    // rozklad: celok → časti
+    ["IFCRELAGGREGATES", "IFCRELNESTS"].forEach(function (rt) {
+      R.ids(rt).forEach(function (rid) {
+        var r = R.line(rid); if (!r) return;
+        var p = ref(r.RelatingObject); if (p == null) return;
+        refs(r.RelatedObjects).forEach(function (c) { link("e" + p, "e" + c); });
+      });
+    });
+    // prvky v priestore — skupiny podľa triedy
+    R.ids("IFCRELCONTAINEDINSPATIALSTRUCTURE").forEach(function (rid) {
+      var r = R.line(rid); if (!r) return;
+      var p = ref(r.RelatingStructure); if (p == null) return;
+      refs(r.RelatedElements).forEach(function (c) {
+        if (t.parent.has("e" + c)) return;
+        var gk = "g" + p + "|" + clsOf(c);
+        link("e" + p, gk);
+        link(gk, "e" + c);
+      });
+    });
+    // poradie detí: najprv priestorové časti a rozklad, potom skupiny podľa triedy
+    t.kids.forEach(function (arr, k) {
+      if (k.charAt(0) !== "e") return;
+      var e = arr.filter(function (x) { return x.charAt(0) === "e"; });
+      var g = arr.filter(function (x) { return x.charAt(0) === "g"; })
+        .sort(function (a, b) { return a.slice(a.indexOf("|") + 1).localeCompare(b.slice(b.indexOf("|") + 1)); });
+      t.kids.set(k, e.concat(g));
+    });
+    var proj = R.ids("IFCPROJECT");
+    proj.forEach(function (id) { t.roots.push("e" + id); });
+    // ďalšie korene (rozklad bez väzby na projekt) a prvky s geometriou mimo štruktúry
+    t.kids.forEach(function (arr, k) {
+      if (k.charAt(0) === "e" && !t.parent.has(k) && t.roots.indexOf(k) < 0) t.roots.push(k);
+    });
+    var loose = [];
+    m.products.forEach(function (p) { if (!t.parent.has("e" + p.id) && t.roots.indexOf("e" + p.id) < 0) loose.push("e" + p.id); });
+    if (loose.length) { t.kids.set("u", []); loose.forEach(function (k) { link("u", k); }); t.roots.push("u"); }
+    return t;
+  }
+
+  function treeId(k) { return k.charAt(0) === "e" ? +k.slice(1) : null; }
+
+  function treeName(m, id) {
+    var t = m.tree, n = t.names.get(id);
+    if (n !== undefined) return n;
+    var l = null;
+    try { l = api.GetLine(m.modelID, id, false); } catch (e) { l = null; }
+    var nm = l && l.Name ? String(v(l.Name) || "") : "";
+    var ln = l && l.LongName ? String(v(l.LongName) || "") : "";
+    n = nm && ln && ln !== nm ? nm + " – " + ln : nm || ln;
+    t.names.set(id, n);
+    return n;
+  }
+
+  /* Prvky s geometriou v podstrome uzla (id), uložené pre ďalšie použitie. */
+  function treeDesc(m, k) {
+    var t = m.tree, d = t.desc.get(k);
+    if (d) return d;
+    d = [];
+    var stack = [k];
+    while (stack.length) {
+      var x = stack.pop(), id = treeId(x);
+      if (id != null && m.products.has(id)) d.push(id);
+      var ks = t.kids.get(x);
+      if (ks) for (var i = 0; i < ks.length; i++) stack.push(ks[i]);
+    }
+    t.desc.set(k, d);
+    return d;
+  }
+
+  /* Stav zaškrtávača: 1 = všetko vidno, 0 = všetko skryté, 0.5 = časť. */
+  function treeVis(m, k) {
+    var d = treeDesc(m, k), h = 0;
+    if (!d.length) return 1;
+    for (var i = 0; i < d.length; i++) if (st.hidden.has(key(m, d[i]))) h++;
+    return h === 0 ? 1 : h === d.length ? 0 : 0.5;
+  }
+
+  function treeRowHTML(m, k, depth) {
+    var t = m.tree, ks = t.kids.get(k) || [], open = t && m.treeOpen.has(k);
+    var id = treeId(k), label, sub = "", title;
+    if (k === "u") { label = "mimo priestorovej štruktúry"; title = label; }
+    else if (k.charAt(0) === "g") {
+      label = prettyCls(k.slice(k.indexOf("|") + 1)); title = label;
+    } else {
+      var c = prettyCls(t.cls.has(id) ? t.cls.get(id) : (function () { try { return typeName(api.GetLineType(m.modelID, id)); } catch (e) { return ""; } })());
+      var nm = treeName(m, id);
+      label = nm || c; sub = nm ? c : "#" + id;
+      title = c + (nm ? " · " + nm : "") + " · #" + id;
+    }
+    var n = treeDesc(m, k).length, vis = treeVis(m, k);
+    var isSel = st.sel && st.sel.m === m && id != null && st.sel.id === id;
+    var h = '<div class="tn" data-k="' + k + '">' +
+      '<div class="tn__r' + (isSel ? " is-sel" : "") + (vis === 0 ? " is-off" : "") + '" style="padding-left:' + (depth * 12) + 'px" title="' + esc(title) + '">' +
+        (ks.length ? '<button class="tn__t" aria-label="rozbaliť">' + (open ? "▾" : "▸") + "</button>" : '<span class="tn__t"></span>') +
+        (n ? '<input type="checkbox" class="tn__v" title="zobraziť / skryť"' + (vis === 1 ? " checked" : "") + (vis === 0.5 ? " data-mix" : "") + ">" : '<span class="tn__v"></span>') +
+        '<span class="tn__n">' + esc(label) + (sub ? ' <span class="tn__s">' + esc(sub) + "</span>" : "") + "</span>" +
+        (ks.length ? '<span class="tn__c">' + (k.charAt(0) === "g" ? ks.length : n || ks.length).toLocaleString("sk-SK") + "</span>" : "") +
+      "</div>";
+    if (open && ks.length) {
+      var lim = m.treeLim.get(k) || TREE_LIM;
+      h += '<div class="tn__k">' + ks.slice(0, lim).map(function (c) { return treeRowHTML(m, c, depth + 1); }).join("");
+      if (ks.length > lim) h += '<button class="tn__more" style="margin-left:' + ((depth + 1) * 12 + 16) + 'px">zobraziť ďalšie (' +
+        (ks.length - lim).toLocaleString("sk-SK") + ")</button>";
+      h += "</div>";
+    }
+    return h + "</div>";
+  }
+
+  function treeHTML(m) {
+    if (!m.tree) return '<div class="tn__empty">načítava sa…</div>';
+    if (!m.tree.roots.length) return '<div class="tn__empty">model nemá priestorovú štruktúru</div>';
+    return m.tree.roots.map(function (k) { return treeRowHTML(m, k, 0); }).join("");
+  }
+
+  function treeBox(m) { return document.querySelector('.mdm[data-m="' + m.uid + '"] .tn__body'); }
+
+  function renderTree(m) {
+    var el = treeBox(m); if (!el) return;
+    var sc = el.scrollTop;
+    el.innerHTML = treeHTML(m);
+    Array.prototype.forEach.call(el.querySelectorAll("input[data-mix]"), function (cb) { cb.indeterminate = true; });
+    el.scrollTop = sc;
+  }
+
+  function openTree(m) {
+    m.treeShown = true;
+    if (m.tree) { renderTree(m); return; }
+    renderTree(m);
+    setTimeout(function () {
+      buildTree(m);
+      // projekt a jeho prvá úroveň rozbalené hneď, aby bolo vidieť stavbu
+      m.tree.roots.forEach(function (k) {
+        if (k === "u") return;
+        m.treeOpen.add(k);
+        (m.tree.kids.get(k) || []).forEach(function (c) {
+          m.treeOpen.add(c);
+          (m.tree.kids.get(c) || []).forEach(function (cc) { if (cc.charAt(0) === "e") m.treeOpen.add(cc); });
+        });
+      });
+      renderTree(m);
+      treeReveal();
+    }, 20);
+  }
+
+  /* Po zmene viditeľnosti inde (skryť, zobraziť všetko) — len zaškrtávače. */
+  function treeSyncChecks() {
+    st.models.forEach(function (m) {
+      if (!m.tree || !m.treeShown) return;
+      var el = treeBox(m); if (!el) return;
+      Array.prototype.forEach.call(el.querySelectorAll(".tn"), function (n) {
+        var cb = n.firstChild.querySelector("input.tn__v"); if (!cb) return;
+        var vis = treeVis(m, n.getAttribute("data-k"));
+        cb.checked = vis === 1; cb.indeterminate = vis === 0.5;
+        n.firstChild.classList.toggle("is-off", vis === 0);
+      });
+    });
+  }
+
+  /* Označený prvok sa v strome rozbalí, zvýrazní a posunie do pohľadu. */
+  function treeReveal() {
+    st.models.forEach(function (m) {
+      var el = m.tree && m.treeShown ? treeBox(m) : null; if (!el) return;
+      Array.prototype.forEach.call(el.querySelectorAll(".tn__r.is-sel"), function (r) { r.classList.remove("is-sel"); });
+      if (!st.sel || st.sel.m !== m) return;
+      var k = "e" + st.sel.id, row = el.querySelector('.tn[data-k="' + k + '"] > .tn__r');
+      if (!row) {
+        if (!m.tree.parent.has(k) && m.tree.roots.indexOf(k) < 0) return;
+        for (var c = k, p = m.tree.parent.get(c); p; c = p, p = m.tree.parent.get(p)) {
+          m.treeOpen.add(p);
+          var ks = m.tree.kids.get(p), i = ks.indexOf(c);
+          if (i >= (m.treeLim.get(p) || TREE_LIM)) m.treeLim.set(p, Math.ceil((i + 1) / TREE_LIM) * TREE_LIM);
+        }
+        renderTree(m);
+        row = el.querySelector('.tn[data-k="' + k + '"] > .tn__r');
+        if (!row) return;
+      }
+      row.classList.add("is-sel");
+      var top = row.offsetTop;   // .tn__body je position:relative
+      if (top < el.scrollTop || top + row.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = top - el.clientHeight / 3;
+    });
+  }
+
+  function treeClick(m, e) {
+    var n = e.target.closest(".tn");
+    if (e.target.closest(".tn__more")) {
+      var pk = n.getAttribute("data-k");
+      m.treeLim.set(pk, (m.treeLim.get(pk) || TREE_LIM) + TREE_LIM * 5);
+      renderTree(m); return;
+    }
+    if (!n || e.target.classList.contains("tn__v")) return;
+    var k = n.getAttribute("data-k"), id = treeId(k), ks = m.tree.kids.get(k);
+    if (e.target.closest(".tn__t") || id == null) {
+      if (ks && ks.length) { if (m.treeOpen.has(k)) m.treeOpen.delete(k); else m.treeOpen.add(k); renderTree(m); }
+      return;
+    }
+    if (e.detail === 2) { treeFocus(m, k); return; }
+    select(m, id);
+  }
+
+  /* Priblíženie na uzol — na celý jeho podstrom. */
+  function treeFocus(m, k) {
+    var T = Lib.T, box = new T.Box3();
+    treeDesc(m, k).forEach(function (id) {
+      var p = m.products.get(id); if (p && productShown(m, p)) box.union(boxOfProduct(m, p));
+    });
+    if (!box.isEmpty()) focusBox(box);
+  }
+
+  function treeToggleVis(m, k, on) {
+    treeDesc(m, k).forEach(function (id) {
+      var K = key(m, id);
+      if (on) st.hidden.delete(K); else st.hidden.add(K);
+    });
+    if (!on && st.sel && st.sel.m === m && st.hidden.has(key(m, st.sel.id))) select(null);
+    rebuildIndices(); syncToolbar();
   }
 
   function renderAlSelect() {
@@ -4847,6 +5318,95 @@
     return String(r);
   }
 
+  /* Odkaz na neoficiálny český preklad (ifc.ardit.cz) — rovnako ako v prehliadači
+     kódu: len pri schéme IFC4X3_ADD2 a len pre heslá, ktoré tam sú. */
+  function czLink(name, schema, cls) {
+    var d = window.IFCDocsCZ && name ? window.IFCDocsCZ.find(name, schema) : null;
+    if (!d) return "";
+    return '<a class="czlink' + (cls ? " " + cls : "") + '" href="' + esc(d.url) +
+      '" target="_blank" rel="noopener noreferrer" title="Otvoriť český preklad na ifc.ardit.cz · ' + esc(d.name) + '">' +
+      'CZ<span class="doclink__x" aria-hidden="true">↗</span></a>';
+  }
+
+  // ---- materiál a klasifikácia (js/ifc-assoc.js) --------------------------
+  function assocVal(x) {
+    if (x == null) return null;
+    if (Array.isArray(x)) return x.map(assocVal);
+    if (typeof x === "object") {
+      if (x.type === 5 && typeof x.value === "number") return x.value;     // odkaz #ID
+      return x.value !== undefined ? assocVal(x.value) : null;
+    }
+    return x;
+  }
+  function assocGetter(m) {
+    return function (id) {
+      var l = null;
+      try { l = api.GetLine(m.modelID, id, false); } catch (e) { l = null; }
+      if (!l) return null;
+      var t = typeName(l.type);
+      return { type: t, a: function (n) {
+        var x = l[n];
+        if (x === undefined && n === "Identification") x = l.ItemReference;   // IFC2x3
+        return assocVal(x);
+      } };
+    };
+  }
+  /* Index: #ID objektu → väzby materiálu, klasifikácie a typu, ktoré ho uvádzajú. */
+  function assocIndex(m) {
+    if (m.assocIdx) return m.assocIdx;
+    var R = reader(m.modelID), ix = new Map();
+    window.IFCAssoc.REL_TYPES.forEach(function (t) {
+      R.ids(t).forEach(function (rid) {
+        var r = R.line(rid), objs = r && r.RelatedObjects;
+        (Array.isArray(objs) ? objs : []).forEach(function (o) {
+          var oid = o && o.value; if (oid == null) return;
+          (ix.get(oid) || ix.set(oid, []).get(oid)).push(rid);
+        });
+      });
+    });
+    return (m.assocIdx = ix);
+  }
+  function assocOf(m, id) {
+    var A = window.IFCAssoc; if (!A || m.lx) return null;
+    var get = assocGetter(m), ix = assocIndex(m);
+    var res = A.describe(get, ix.get(id) || [], id);
+    if (res.typeId != null) {
+      var tr = A.describe(get, ix.get(res.typeId) || [], res.typeId);
+      tr.materials.forEach(function (x) { x.fromType = res.typeId; res.materials.push(x); });
+      tr.classes.forEach(function (x) { x.fromType = res.typeId; res.classes.push(x); });
+    }
+    return res;
+  }
+  function assocHTML(m, as) {
+    var tn = function (t) { return t.replace(/^IFC/, "Ifc"); };
+    var tag = function (x) { return x.fromType != null ? '<span class="pset__t" title="Priradené typovému objektu #' + x.fromType + '">z typu</span>' : ""; };
+    var h = "";
+    as.materials.forEach(function (mt) {
+      var rows = mt.rows.map(function (r) {
+        return '<div class="pr"><span class="pr__n">' + esc(r.name) +
+          (r.layer && r.layer !== r.name ? ' <span class="pr__s">' + esc(r.layer) + "</span>" : "") + "</span>" +
+          '<span class="pr__v">' + esc(r.value || "") + "</span></div>";
+      }).join("");
+      var note = [];
+      if (mt.via) note.push("cez " + tn(mt.via.type));
+      if (mt.note) note.push(mt.note);
+      h += '<div class="pset"><div class="pset__h">' + esc(mt.name || tn(mt.type)) +
+        '<span class="pset__id">' + esc(tn(mt.type)) + "</span>" + czLink(mt.type, m.schema, "pset__cz") + tag(mt) + "</div>" +
+        rows + (note.length ? '<div class="pr pr--note">' + esc(note.join(" · ")) + "</div>" : "") + "</div>";
+    });
+    as.classes.forEach(function (c) {
+      var rows = c.path.map(function (p) {
+        return '<div class="pr pr--path"><span class="pr__n">' + esc(p.code || "—") + '</span><span class="pr__v">' + esc(p.name) + "</span></div>";
+      }).join("");
+      if (c.type !== "IFCCLASSIFICATION") rows += '<div class="pr"><span class="pr__n">' + esc(c.code || "(bez kódu)") +
+        '</span><span class="pr__v">' + esc(c.name) + "</span></div>";
+      h += '<div class="pset pset--cls"><div class="pset__h">' + esc(c.system || "(systém neuvedený)") +
+        (c.edition ? '<span class="pset__id">' + esc(c.edition) + "</span>" : "") +
+        '<span class="pset__t">klasifikácia</span>' + tag(c) + "</div>" + rows + "</div>";
+    });
+    return h;
+  }
+
   function renderSide() {
     var el = $("mdSide"), seq = ++sideSeq;
     syncToolbar();      // bodka na tlačidle „vlastnosti“, keď je panel skrytý
@@ -4875,22 +5435,32 @@
       if (crs && crs.name) attrs.push(["systém v hlavičke", (crs.code ? crs.code + " · " : "") + crs.name]);
       attrs.push(["jednotky súboru", m.lx.unit]);
     }
-    var K = key(m, id);
+    var selI = selIds(m, id), selK = selI.map(function (i) { return key(m, i); });
+    var whole = selI.length > 1 || (selI.length === 1 && selI[0] !== id);
     var doc = window.IFCDocs && IFCDocs.docFor ? IFCDocs.docFor(cls, m.schema) : null;
     var clsHtml = doc ? '<a class="doclink" href="' + esc(doc.url) + '" target="_blank" rel="noopener noreferrer" title="Dokumentácia ' + esc(doc.label) + '">' +
       esc(prettyCls(cls)) + '<span class="doclink__x">↗</span></a>' : esc(prettyCls(cls));
-    var html = '<div class="dt__head"><span class="dt__id">#' + id + '</span><span class="dt__type">' + clsHtml + "</span></div>" +
+    var html = '<div class="dt__head"><span class="dt__id">#' + id + '</span><span class="dt__type">' + clsHtml + "</span>" + (m.lx ? "" : czLink(cls, m.schema)) + "</div>" +
       '<div class="dt__meta"><span class="mdm__sw" style="background:' + m.color + '"></span><span class="dt__where">' + esc(m.name) + "</span></div>" +
+      (whole ? '<div class="dt__whole">obsahuje <b>' + selI.length.toLocaleString("sk-SK") + "</b> " +
+        plural(selI.length, "prvok", "prvky", "prvkov") + " s geometriou — akcie platia na všetky</div>" : "") +
       '<div class="md-acts">' +
-        '<button class="minibtn" data-act="focus">priblížiť</button>' +
-        '<button class="minibtn" data-act="hide">skryť</button>' +
-        '<button class="minibtn" data-act="iso">' + (st.isolate && st.isolate.size === 1 && st.isolate.has(K) ? "zrušiť izoláciu" : "izolovať") + "</button>" +
+        (selI.length ? '<button class="minibtn" data-act="focus">priblížiť</button>' +
+          '<button class="minibtn" data-act="hide">skryť</button>' +
+          '<button class="minibtn" data-act="iso">' + (sameIsolation(selK) ? "zrušiť izoláciu" : "izolovať") + "</button>" : "") +
         (window.ViewerTool && !m.lx ? '<button class="minibtn" data-act="code">v kóde →</button>' : "") +
       "</div>" +
       '<div class="dt__sec">atribúty</div><div class="dt__attrs">' +
       (attrs.length ? attrs.map(function (a) {
         return '<div class="at"><span class="at__n">' + esc(a[0]) + '</span><span class="at__v">' + esc(a[1]) + "</span></div>";
       }).join("") : '<div class="dt__none">bez pomenovaných atribútov</div>') + "</div>" +
+      (function () {
+        var as = null;
+        try { as = assocOf(m, id); } catch (e) { console.warn(e); as = null; }
+        if (!as) return "";
+        return '<div class="dt__sec">materiál a klasifikácia</div>' +
+          (as.materials.length || as.classes.length ? assocHTML(m, as) : '<div class="dt__none">bez priradeného materiálu a klasifikácie</div>');
+      })() +
       (m.lx ? "" : '<div class="dt__sec">vlastnosti</div><div id="mdPsets"><div class="dt__none">načítava sa…</div></div>');
     el.innerHTML = html;
     if (m.lx) return;      // LandXML nemá property sety
@@ -4915,9 +5485,11 @@
               return acc != null ? acc : (p[kk] != null ? valStr(p[kk]) : null);
             }, null);
           if (val == null && p.EnumerationValues) val = (p.EnumerationValues || []).map(valStr).join(", ");
-          return '<div class="pr"><span class="pr__n">' + esc(valStr(p.Name)) + '</span><span class="pr__v">' + esc(val == null ? "—" : val) + "</span></div>";
+          var en = p.EnumerationReference && typeof p.EnumerationReference === "object" ? valStr(p.EnumerationReference.Name) : null;
+          return '<div class="pr"><span class="pr__n">' + esc(valStr(p.Name)) +
+            (en && en !== "—" ? czLink(en, m.schema, "pr__cz") : "") + '</span><span class="pr__v">' + esc(val == null ? "—" : val) + "</span></div>";
         }).join("");
-        return '<div class="pset"><div class="pset__h">' + esc(valStr(s.Name)) +
+        return '<div class="pset"><div class="pset__h">' + esc(valStr(s.Name)) + czLink(valStr(s.Name), m.schema, "pset__cz") +
           (x.from || s.Quantities ? '<span class="pset__t">' + (x.from ? "z typu" : "veličiny") + "</span>" : "") +
           "</div>" + (rows || '<div class="pr"><span class="pr__n dt__none">prázdny</span></div>') + "</div>";
       }).join("");
@@ -4926,36 +5498,21 @@
 
   function sideAction(act) {
     if (!st.sel) return;
-    var m = st.sel.m, id = st.sel.id, K = key(m, id), p = m.products.get(id);
-    if (act === "focus" && p) focusBox(boxOfProduct(m, p));
-    else if (act === "hide") { st.hidden.add(K); select(null); rebuildIndices(); syncToolbar(); }
-    else if (act === "iso") {
-      st.isolate = st.isolate && st.isolate.has(K) && st.isolate.size === 1 ? null : new Set([K]);
-      rebuildIndices(); renderSide(); syncToolbar();
-      if (st.isolate && p) focusBox(boxOfProduct(m, p));
-    } else if (act === "code" && window.ViewerTool) {
+    var m = st.sel.m, id = st.sel.id, ids = selIds(m, id);
+    if (act === "focus" && ids.length) {
+      var box = boxOfProducts(m, ids.map(function (i) { return m.products.get(i); }).filter(Boolean));
+      if (!box.isEmpty()) focusBox(box);
+    }
+    else if (act === "hide" && ids.length) {
+      ids.forEach(function (i) { st.hidden.add(key(m, i)); });
+      select(null); rebuildIndices(); syncToolbar();
+    }
+    else if (act === "iso") isolateIds(m, ids);
+    else if (act === "code" && window.ViewerTool) {
       window.ViewerTool.open({ file: m.file, id: id, back: { label: "← späť na 3D model", go: function () {
         if (window.AppBar && AppBar.go) AppBar.go("model"); else location.hash = "#/model";
       } } });
     }
-  }
-
-  /* Vysoká / rýchla kvalita. Prevzorkovanie platí hneď; jemnejšia teselácia
-     potrebuje geometriu z web-ifc znova, preto sa IFC modely načítajú nanovo
-     (súbory sú v pamäti, ručne zadaná poloha sa zachová). */
-  function setQuality(q) {
-    if (st.busy || q === st.quality) return;
-    st.quality = q;
-    writePref("md.quality", q);
-    syncToolbar();
-    if (three) { three.renderer.setPixelRatio(pixelRatio()); resize(); sizeSecCanvas(); }
-    var segs = QUALITY[q].segs;
-    if (!st.models.some(function (m) { return !m.lx && m.segs !== segs; })) return;
-    var files = st.models.map(function (m) { return m.file; });
-    var geo = st.geo.manual ? st.geo.georef : null;
-    window.ModelTool.reset();
-    if (geo) { st.geo.georef = geo; st.geo.manual = true; }
-    addFiles(files);
   }
 
   /* Panel vlastností sa dá skryť — 3D pohľad sa roztiahne (ResizeObserver
@@ -4979,12 +5536,14 @@
   function syncToolbar() {
     $("mdShowAll").disabled = !st.hidden.size && !st.isolate;
     $("mdShowAll").textContent = "zobraziť všetko" + (st.hidden.size ? " (" + st.hidden.size + " skrytých)" : st.isolate ? " (izolácia)" : "");
-    $("mdColor").classList.toggle("is-on", st.colorMode === "model");
+    Array.prototype.forEach.call(document.querySelectorAll(".md-colors [data-cm]"), function (b) {
+      b.classList.toggle("is-on", b.getAttribute("data-cm") === st.colorMode);
+    });
     $("mdSideBtn").classList.toggle("is-on", st.sideOpen);
     $("mdSplitBtn").classList.toggle("is-on", st.split);
     $("mdSideBtn").classList.toggle("has-sel", !st.sideOpen && !!st.sel);
     $("mdGhost").classList.toggle("is-on", st.ghost);
-    $("mdQuality").classList.toggle("is-on", st.quality === "high");
+    treeSyncChecks();
   }
 
   function syncBar() {
@@ -4996,66 +5555,6 @@
     if (three) requestAnimationFrame(function () { resize(); sizeSecCanvas(); });
   }
 
-  // ---- vyhľadávanie prvkov ---------------------------------------------------
-  /* Názvy a GlobalId sa čítajú až pri prvom hľadaní — pri veľkých modeloch to
-     trvá, a kto nehľadá, nemusí čakať. */
-  var search = { q: "", hits: [], at: -1 };
-  function ensureNames(m) {
-    if (m.names) return;
-    m.names = new Map();
-    if (m.lx) {
-      m.products.forEach(function (p) { m.names.set(p.id, { name: p.name || "", guid: "", tag: "" }); });
-      return;
-    }
-    m.products.forEach(function (p) {
-      var l = null;
-      try { l = api.GetLine(m.modelID, p.id, false); } catch (e) { l = null; }
-      m.names.set(p.id, {
-        name: l && l.Name ? String(v(l.Name) || "") : "",
-        guid: l && l.GlobalId ? String(v(l.GlobalId) || "") : "",
-        tag: l && l.Tag ? String(v(l.Tag) || "") : ""
-      });
-    });
-  }
-  function runSearch(q) {
-    q = q.trim();
-    search = { q: q, hits: [], at: -1 };
-    if (!q) { $("mdHits").textContent = ""; $("mdQ").parentElement.classList.remove("is-empty"); return; }
-    var idq = /^#?(\d+)$/.exec(q), lq = q.toLowerCase();
-    st.models.forEach(function (m) {
-      if (!m.visible) return;
-      if (!idq) ensureNames(m);
-      m.products.forEach(function (p) {
-        var ok;
-        if (idq) ok = p.id === +idq[1];
-        else {
-          var n = m.names.get(p.id);
-          ok = n.guid === q || n.name.toLowerCase().indexOf(lq) >= 0 || n.tag.toLowerCase() === lq ||
-               prettyCls(p.cls).toLowerCase().indexOf(lq) >= 0;
-        }
-        if (ok) search.hits.push({ m: m, id: p.id });
-      });
-    });
-    $("mdQ").parentElement.classList.toggle("is-empty", !search.hits.length);
-    if (!search.hits.length) { $("mdHits").textContent = "nič"; return; }
-    stepSearch(1);
-  }
-  function stepSearch(dir) {
-    var n = search.hits.length; if (!n) return;
-    search.at = (search.at + dir + n) % n;
-    var h = search.hits[search.at];
-    var p = h.m.products.get(h.id);
-    // nájdený prvok musí byť vidieť — zruší sa jeho skrytie aj skrytie triedy
-    var k = key(h.m, h.id), changed = false;
-    if (st.hidden.delete(k)) changed = true;
-    if (st.isolate && !st.isolate.has(k)) { st.isolate = null; changed = true; }
-    var c = h.m.classes.get(p.cls);
-    if (c && !c.visible) { c.visible = true; changed = true; renderLeft(); }
-    if (changed) { rebuildIndices(); syncToolbar(); }
-    select(h.m, h.id, { focus: true });
-    $("mdHits").textContent = (search.at + 1) + " / " + n;
-  }
-
   // ---- udalosti -------------------------------------------------------------
   function wire() {
     $("fileM").addEventListener("change", function (e) {
@@ -5064,22 +5563,10 @@
     });
     wireDrop($("mdView"));
     $("mdAdd").addEventListener("click", function () { $("fileM").click(); });
-    $("mdQ").addEventListener("keydown", function (e) {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      if (this.value.trim() === search.q && search.hits.length) stepSearch(e.shiftKey ? -1 : 1);
-      else runSearch(this.value);
-    });
-    $("mdQ").addEventListener("input", function () { if (!this.value) runSearch(""); });
-    $("mdFit").addEventListener("click", function () { focusBox(visibleBox()); });
-    $("mdTop").addEventListener("click", function () { focusBox(visibleBox(), new Lib.T.Vector3(0, 1, 0.0005)); });
-    $("mdIso").addEventListener("click", function () { focusBox(visibleBox(), new Lib.T.Vector3(1, 0.8, 1)); });
-    $("mdColor").addEventListener("click", function () {
-      st.colorMode = st.colorMode === "model" ? "file" : "model";
-      applyMaterials(); syncToolbar(); drawSection();
+    document.querySelector(".md-colors").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-cm]"); if (b) setColorMode(b.getAttribute("data-cm"));
     });
     $("mdGhost").addEventListener("click", function () { st.ghost = !st.ghost; applyMaterials(); syncToolbar(); });
-    $("mdQuality").addEventListener("click", function () { setQuality(st.quality === "high" ? "fast" : "high"); });
     $("mdMeasure").addEventListener("click", function () { setMeasure(!meas.on); });
     $("secMeasBtn").addEventListener("click", function () { setSecMeasure(!st.sec.meas.on); });
     function measButtons(clear) {
@@ -5099,21 +5586,40 @@
 
     $("mdLeft").addEventListener("click", function (e) {
       if (e.target.id === "mdAdd2") { $("fileM").click(); return; }
+      if (e.target.closest(".mdm__creset")) { e.preventDefault(); resetClassColors(); return; }
       var mm = e.target.closest(".mdm"); if (!mm) return;
       var m = st.models.filter(function (x) { return x.uid === +mm.getAttribute("data-m"); })[0];
       if (!m) return;
       if (e.target.closest("[data-rm]")) { removeModel(m); return; }
+      if (e.target.closest(".tn__body")) { if (m.tree) treeClick(m, e); return; }
       var al = e.target.closest(".al");
       if (al && e.target.closest(".al__go")) {
         var a = m.alignments[+al.getAttribute("data-al")];
         if (st.sec.al && st.sec.al.a === a) closeSection(); else openSection(m, a);
       }
     });
+    $("mdLeft").addEventListener("toggle", function (e) {
+      if (e.target.classList && e.target.classList.contains("mdm__clsl")) {
+        var mc = st.models.filter(function (x) { return x.uid === +e.target.closest(".mdm").getAttribute("data-m"); })[0];
+        if (mc) mc.clsOpen = e.target.open;
+        return;
+      }
+      if (!e.target.classList || !e.target.classList.contains("mdm__tree")) return;
+      var mm = e.target.closest(".mdm");
+      var m = st.models.filter(function (x) { return x.uid === +mm.getAttribute("data-m"); })[0];
+      if (!m) return;
+      if (e.target.open) { if (!m.treeShown || !m.tree) openTree(m); }
+      else m.treeShown = false;
+    }, true);
     $("mdLeft").addEventListener("change", function (e) {
       var mm = e.target.closest(".mdm"); if (!mm) return;
       var m = st.models.filter(function (x) { return x.uid === +mm.getAttribute("data-m"); })[0];
       if (!m) return;
-      if (e.target.classList.contains("mdm__vis")) {
+      if (e.target.classList.contains("mdm__col")) { setModelColor(m, e.target.value); return; }
+      if (e.target.classList.contains("mdm__ccol")) { setClassColor(e.target.getAttribute("data-c"), e.target.value); return; }
+      if (e.target.classList.contains("tn__v")) {
+        treeToggleVis(m, e.target.closest(".tn").getAttribute("data-k"), e.target.checked);
+      } else if (e.target.classList.contains("mdm__vis")) {
         m.visible = e.target.checked; m.group.visible = m.visible;
         mm.classList.toggle("is-off", !m.visible);
         if (!m.visible && st.sel && st.sel.m === m) select(null);

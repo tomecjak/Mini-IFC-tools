@@ -1,6 +1,6 @@
 /* nav.js — rozcestník nástrojov.
  * Zobrazuje vždy práve jednu sekciu (.view) podľa adresy: #/ , #/merge , #/viewer,
- * #/validate, #/model,
+ * #/validate, #/model, #/ids,
  * plní hornú lištu (názov nástroja, stavový text, štítok) a obsluhuje tlačidlo
  * na nahratie nových súborov.
  *
@@ -19,7 +19,9 @@
     "validate": { el: "view-validate", slug: "validate", cls: "is-check", title: "Validácia IFC súboru",
                 sub: "kontrola súboru", tool: "ValidateTool", reset: "nahrať iný súbor" },
     "model":  { el: "view-model", slug: "model", cls: "is-model", title: "Prehliadač IFC modelov",
-                sub: "3D prehliadač a koordinácia", tool: "ModelTool", reset: "zavrieť modely" }
+                sub: "3D prehliadač a koordinácia", tool: "ModelTool", reset: "zavrieť modely" },
+    "ids":    { el: "view-ids", slug: "ids", cls: "is-ids", title: "Požiadavky na informácie — IDS",
+                sub: "prehliadanie a tvorba IDS", tool: "IdsTool", reset: "zavrieť IDS" }
   };
 
   var elTool  = document.getElementById("barTool");

@@ -84,7 +84,7 @@
         </div>
         <p>Model v 3D — aj viac súborov naraz v spoločných súradniciach projektu. Pre IFC 4.3 vykreslí os trasy (IfcAlignment) so staničením a urobí priečne rezy v ľubovoľnom staničení.</p>
         <ul class="tool__list">
-          <li>viac modelov naraz, farba podľa modelu</li>
+          <li>viac modelov naraz, farby podľa modelu alebo triedy IFC</li>
           <li>triedy, skrytie, izolácia, vlastnosti</li>
           <li>trasa IFC 4.3 a staničenie</li>
           <li>priečne rezy, pozdĺžny profil, export do DXF</li>
@@ -142,6 +142,23 @@
         </ul>
       </div>
       <span class="tool__go">otvoriť merge <span class="tool__arr">→</span></span>
+    </a>
+    <a class="tool tool--ids" href="#/ids">
+      <div class="tool__b">
+        <div class="tool__h">
+          <span class="tool__no">[05]</span>
+          <span class="tool__name">ids</span>
+          <span class="tool__sub">požiadavky na informácie</span>
+        </div>
+        <p>Prehliadanie a tvorba súborov IDS 1.0 podľa buildingSMART — čo musí model obsahovať: triedy, atribúty, vlastnosti, klasifikácie, materiály a väzby. Hotové IDS sa overí v nástroji validate.</p>
+        <ul class="tool__list">
+          <li>čitateľný prehľad a hľadanie v špecifikáciách</li>
+          <li>editor použiteľnosti a požiadaviek</li>
+          <li>Psety a vlastnosti podľa šablón buildingSMART (IFC2x3, IFC4, IFC4.3) a zo vzorového modelu</li>
+          <li>kontrola IDS podľa schémy a pravidiel IDS 1.0</li>
+        </ul>
+      </div>
+      <span class="tool__go">otvoriť ids <span class="tool__arr">→</span></span>
     </a>
 
   </section>
@@ -232,6 +249,47 @@
   </div>
 
   <section class="card result" id="result" hidden></section>
+
+</div>
+
+<!-- ======================= NÁSTROJ 5 — IDS ======================= -->
+<div class="sheet view" id="view-ids">
+
+  <section class="card toolhead" id="idHead">
+    <div class="kicker kicker--ids">// information delivery specification · ids 1.0</div>
+    <h1>Požiadavky na informácie — IDS</h1>
+    <p class="lede">Súbor <b>IDS</b> (Information Delivery Specification, buildingSMART) presne popisuje, aké informácie musí model IFC obsahovať. Každá <b>špecifikácia</b> má <b>použiteľnosť</b> — na ktoré objekty sa vzťahuje (napr. všetky steny) — a <b>požiadavky</b>, ktoré tieto objekty musia spĺňať (napr. vlastnosť <code>Pset_WallCommon.FireRating</code>). Otvorte existujúce IDS na prehliadanie alebo založte nové. Editor ponúka triedy zo schémy IFC, štandardné sady vlastností podľa šablón <b>buildingSMART</b> pre IFC2x3, IFC4 aj IFC4.3 a — ak nahráte vzorový model — aj to, čo je naozaj v ňom. Súbory zostávajú vo vašom počítači.</p>
+  </section>
+
+  <!-- otvorenie / založenie IDS a vzorový model -->
+  <section class="inputs" id="idStart">
+    <section class="panel panel--ids" id="idStartIds"></section>
+    <section class="panel panel--ids" id="idStartModel"></section>
+  </section>
+
+  <!-- samotný nástroj -->
+  <section class="ids" id="idApp" hidden>
+    <div class="metastrip" id="idChips"></div>
+    <div class="vw__tools ids__tools">
+      <div class="vw__search">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+        <input id="idQ" type="search" placeholder="hľadať triedu, vlastnosť, text…" autocomplete="off" spellcheck="false">
+        <span class="vw__hits" id="idHits"></span>
+      </div>
+      <span class="seg seg--ids" id="idModes" role="group" aria-label="pohľad">
+        <button class="seg__b" type="button" data-mode="read" title="Čitateľný prehľad všetkých špecifikácií">prehľad</button><button class="seg__b" type="button" data-mode="edit" title="Úpravy vybranej špecifikácie">úpravy</button><button class="seg__b" type="button" data-mode="xml" title="Výsledný zápis XML">XML</button>
+      </span>
+      <button class="toolbtn" type="button" id="idAdd">+ špecifikácia</button>
+      <span class="ids__gap"></span>
+      <button class="toolbtn" type="button" id="idOpen" title="Otvoriť iný súbor IDS">otvoriť…</button>
+      <button class="toolbtn" type="button" id="idModelBtn" title="Vzorový model IFC — editor z neho ponúkne triedy, vlastnosti, klasifikácie a materiály">vzorový model</button>
+      <button class="btn btn--sm btn--ids" type="button" id="idSave" title="Stiahnuť IDS (Ctrl+S)">stiahnuť .ids ↓</button>
+    </div>
+    <div class="ids__main">
+      <aside class="ids__list" id="idList"></aside>
+      <div class="ids__pane" id="idPane"></div>
+    </div>
+  </section>
 
 </div>
 
@@ -404,22 +462,14 @@
     <div class="note note--bad md__err" id="mdErr" hidden></div>
 
     <div class="vw__tools md__tools">
-      <div class="vw__search md__search">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
-        <input id="mdQ" type="search" placeholder="hľadať názov, triedu, GlobalId, #ID…" autocomplete="off" spellcheck="false">
-        <span class="vw__hits" id="mdHits"></span>
-      </div>
       <button class="toolbtn" id="mdAdd">+ pridať model</button>
-      <span class="md__sep"></span>
-      <button class="toolbtn" id="mdFit" title="Celý model (F)">celok</button>
-      <button class="toolbtn" id="mdIso" title="Axonometria">3D</button>
-      <button class="toolbtn" id="mdTop" title="Pôdorys — sever hore">zhora</button>
       <span class="md__sep"></span>
       <button class="toolbtn" id="mdMeasure" title="Meranie vzdialeností a súradnice (M) — 1. klik bod, 2. klik vzdialenosť. Prichytáva sa k rohom, stredom a hranám objektov. Esc zruší.">merať</button>
       <span class="md__sep"></span>
-      <button class="toolbtn" id="mdColor" title="Každý model jednou farbou — na koordináciu">farba podľa modelu</button>
+      <span class="seg md-colors" role="group" aria-label="farby">
+        <button class="seg__b" data-cm="file" title="Farby a materiály zo súboru IFC">farby zo súboru</button><button class="seg__b" data-cm="model" title="Každý model jednou farbou — na koordináciu. Farbu zmeníte klikom na štvorček pri modeli.">podľa modelu</button><button class="seg__b" data-cm="class" title="Každá trieda IFC svojou farbou — farbu zmeníte v zozname tried pri modeli">podľa triedy</button>
+      </span>
       <button class="toolbtn" id="mdGhost" title="Priehľadné modely — vidno os a rez">priehľadne</button>
-      <button class="toolbtn" id="mdQuality" title="Jemnejšie oblé tvary a vyhladené hrany. Pri veľmi veľkých modeloch vypnite — načítanie je rýchlejšie a pohyb plynulejší.">vysoká kvalita</button>
       <details class="pop md-geo" id="mdGeo">
         <summary id="mdGeoBtn" title="Terén, ortofotomapa a mapa pod modelom (ČÚZK, ZBGIS)">terén a mapa</summary>
         <div class="pop__body md-geo__body" id="mdGeoBody"></div>
@@ -516,6 +566,8 @@
 <input type="file" id="fileC" accept=".ifc,.IFC,.step,.stp" hidden>
 <input type="file" id="fileI" accept=".ids,.IDS,.xml" hidden>
 <input type="file" id="fileM" accept=".ifc,.IFC,.xml,.XML,.landxml" multiple hidden>
+<input type="file" id="fileIds" accept=".ids,.IDS,.xml,.XML" hidden>
+<input type="file" id="fileIdsM" accept=".ifc,.IFC" hidden>
 
 <!-- jadro zlúčenia — načítané aj tu, aby fungoval núdzový režim bez Web Workera -->
 <script src="js/ifc-merge.js"></script>
@@ -524,6 +576,7 @@
 <script src="js/ifc-schema-attrs.js"></script>
 <script src="js/ifc-schema-index.js"></script>
 <script src="js/ifc-docs-cz.js"></script>
+<script src="js/ifc-assoc.js"></script>
 <!-- rozhrania jednotlivých nástrojov -->
 <script src="js/app.js"></script>
 <script src="js/viewer.js"></script>
@@ -535,6 +588,12 @@
 <script src="js/ifc-geo.js"></script>
 <script src="js/landxml.js"></script>
 <script src="js/model.js"></script>
+<!-- IDS — dátové typy, štandardné sady vlastností (šablóny bS), jadro (čítanie, zápis, kontroly), čítanie vzorového modelu a editor -->
+<script src="js/ids-datatypes.js"></script>
+<script src="js/ifc-psets.js"></script>
+<script src="js/ids-core.js"></script>
+<script src="js/ids-model.js"></script>
+<script src="js/ids.js"></script>
 <!-- prepínanie nástrojov -->
 <script src="js/nav.js"></script>
 </body>

@@ -2289,6 +2289,19 @@
       var f = flatFull(ver, String(type).toUpperCase());
       return f && f.map(function (a) { return a.n; });
     },
-    count: function () { build(); return MAPS.C.size + MAPS["2x3"].size + MAPS["4"].size + MAPS["4x3"].size; }
+    count: function () { build(); return MAPS.C.size + MAPS["2x3"].size + MAPS["4"].size + MAPS["4x3"].size; },
+    /* Triedy jednej verzie schémy (veľkými písmenami). Blok COMMON nesie len triedy,
+       ktoré sú vo všetkých troch verziách, preto trieda verzie = COMMON ∪ blok verzie. */
+    classes: function (ver) {
+      build();
+      if (!MAPS[ver]) return [];
+      return Array.from(MAPS.C.keys()).concat(Array.from(MAPS[ver].keys())).sort();
+    },
+    hasClass: function (ver, type) { build(); return !!(MAPS[ver] && recOf(ver, String(type || "").toUpperCase())); },
+    parentOf: function (ver, type) {
+      build();
+      var r = MAPS[ver] && recOf(ver, String(type || "").toUpperCase());
+      return r ? r.sup : null;
+    }
   };
 })(typeof self !== "undefined" ? self : this);

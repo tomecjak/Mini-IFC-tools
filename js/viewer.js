@@ -527,6 +527,89 @@
     return out;
   }
 
+  // ---- materiál a klasifikácia (js/ifc-assoc.js) --------------------------
+  function assocVal(raw) {
+    var t = String(raw == null ? "" : raw).trim();
+    if (t === "" || t === "$" || t === "*") return null;
+    if (/^#\d+$/.test(t)) return +t.slice(1);
+    if (t[0] === "(") return (C.listItems(t) || []).map(assocVal);
+    var v = C.classifyValue(t);
+    if (v.kind === "number") return +v.value;
+    if (v.kind === "text" || v.kind === "enum") return v.value;
+    return t;
+  }
+  function assocGet(id) {
+    var idx = st.idx, s = idx.byId.get(id);
+    if (s == null) return null;
+    var t = idx.stmtTypes[s], args = null;
+    return { type: t, a: function (n) {
+      var p = window.IFCAssoc.pos(t, n);
+      if (p < 0) return null;
+      args = args || C.splitArgs(idx.stmtBody(s));
+      return assocVal(args[p]);
+    } };
+  }
+  /* Materiál a klasifikácia objektu — vlastné aj zdedené z typu (IfcRelDefinesByType). */
+  function assocFor(id, refs) {
+    var A = window.IFCAssoc, idx = st.idx;
+    if (!A) return null;
+    function relIds(list) {
+      return list.filter(function (r) { return A.REL_TYPES.indexOf(idx.stmtTypes[r]) >= 0; })
+                 .map(function (r) { return idx.stmtIds[r]; });
+    }
+    var res = A.describe(assocGet, relIds(refs), id);
+    if (res.typeId != null && idx.byId.has(res.typeId)) {
+      var ts = idx.byId.get(res.typeId);
+      var tr = A.describe(assocGet, relIds(findReferrers(res.typeId, ts, 400)), res.typeId);
+      tr.materials.forEach(function (x) { x.fromType = res.typeId; res.materials.push(x); });
+      tr.classes.forEach(function (x) { x.fromType = res.typeId; res.classes.push(x); });
+    }
+    return res;
+  }
+  function goBtn(cls, id, type, label) {
+    return '<button class="' + cls + '" data-goid="' + id + '" title="Zobraziť entitu #' + id + " · " + esc(type) + '">' + esc(label) + "</button>";
+  }
+  function fromTypeTag(x) {
+    return x.fromType != null
+      ? '<button class="pset__t pset__from" data-goid="' + x.fromType + '" title="Priradené typovému objektu #' + x.fromType + '">z typu</button>' : "";
+  }
+  function assocHTML(as) {
+    var h = "";
+    if (as.materials.length) {
+      h += '<div class="dt__sub">Materiál</div>' + as.materials.map(function (mt) {
+        var head = mt.name || mt.type.replace(/^IFC/, "Ifc");
+        var rows = mt.rows.map(function (r) {
+          return '<div class="pr"><span class="pr__n">' + goBtn("pr__go", r.id, r.type, r.name) +
+                   (r.layer && r.layer !== r.name ? ' <span class="pr__s">' + esc(r.layer) + "</span>" : "") + "</span>" +
+                 '<span class="pr__v">' + esc(r.value || "") + "</span></div>";
+        }).join("");
+        var note = [];
+        if (mt.via) note.push('cez ' + goBtn("pr__go", mt.via.id, mt.via.type, mt.via.type.replace(/^IFC/, "Ifc")));
+        if (mt.note) note.push(esc(mt.note));
+        return '<div class="pset"><div class="pset__h">' + goBtn("pset__go", mt.id, mt.type, head) +
+                 '<span class="pset__id">#' + mt.id + "</span>" +
+                 docLink(mt.type, "pset__t", mt.type.replace(/^IFC/, "")) + fromTypeTag(mt) + "</div>" +
+               rows + (note.length ? '<div class="pr pr--note">' + note.join(" · ") + "</div>" : "") + "</div>";
+      }).join("");
+    }
+    if (as.classes.length) {
+      h += '<div class="dt__sub">Klasifikácia</div>' + as.classes.map(function (c) {
+        var sys = c.system || "(systém neuvedený)";
+        var head = c.sysId != null ? goBtn("pset__go", c.sysId, "IFCCLASSIFICATION", sys) : '<span>' + esc(sys) + "</span>";
+        var rows = c.path.map(function (p) {
+          return '<div class="pr pr--path"><span class="pr__n">' + goBtn("pr__go", p.id, "IFCCLASSIFICATIONREFERENCE", p.code || "—") + "</span>" +
+                 '<span class="pr__v">' + esc(p.name) + "</span></div>";
+        }).join("");
+        if (c.type !== "IFCCLASSIFICATION") rows += '<div class="pr"><span class="pr__n">' + goBtn("pr__go", c.id, c.type, c.code || "(bez kódu)") + "</span>" +
+                 '<span class="pr__v">' + esc(c.name) + "</span></div>";
+        return '<div class="pset"><div class="pset__h">' + head +
+                 (c.edition ? '<span class="pset__id">' + esc(c.edition) + "</span>" : "") +
+                 docLink(c.type, "pset__t", c.type.replace(/^IFC/, "")) + fromTypeTag(c) + "</div>" + rows + "</div>";
+      }).join("");
+    }
+    return h;
+  }
+
   function renderDetail(sIdx) {
     var idx = st.idx, side = $("vwSide");
     var id = idx.stmtIds[sIdx], type = idx.stmtTypes[sIdx];
@@ -585,8 +668,8 @@
         (args.length ? '<div class="dt__sec">atribúty <span>' + args.length + "</span>" + anNote + "</div>" +
                        '<div class="dt__attrs">' + rows + "</div>"
                      : '<div class="dt__sec">atribúty</div><div class="dt__none">bez argumentov</div>') +
-        '<div class="dt__sec">vlastnosti a väzby</div>' +
-        '<div id="dtRefs"><button class="btn btn--ghost btn--sm" id="dtScan">nájsť property sety a odkazy</button></div>' +
+        '<div class="dt__sec">materiál, klasifikácia a vlastnosti</div>' +
+        '<div id="dtRefs"><button class="btn btn--ghost btn--sm" id="dtScan">nájsť materiál, klasifikáciu, property sety a odkazy</button></div>' +
       "</div>";
     side.innerHTML = html;
     side.scrollTop = 0;
@@ -919,6 +1002,7 @@
       if (st.sel !== sIdx) return;
       var refs = findReferrers(id, sIdx, 400);
       var psets = psetsFor(sIdx, refs);
+      var as = assocFor(id, refs);
 
       // v property sete sa dá prekliknúť na entitu (do kódu) aj na dokumentáciu triedy
       var ph = psets.map(function (p) {
@@ -947,6 +1031,7 @@
       var oh = others.slice(0, 60).map(function (r) { return refChip(idx.stmtIds[r]); }).join("");
 
       box.innerHTML =
+        (as ? assocHTML(as) : "") +
         (psets.length ? '<div class="dt__sub">Property sety a veličiny</div>' + ph : "") +
         '<div class="dt__sub">Odkazujú sa na ňu <span>' + others.length + (refs.length >= 400 ? "+" : "") + "</span></div>" +
         (others.length ? '<div class="vlist">' + oh + (others.length > 60 ? '<span class="more">+ ' + (others.length - 60) + " ďalších</span>" : "") + "</div>"
