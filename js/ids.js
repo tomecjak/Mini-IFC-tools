@@ -223,10 +223,13 @@
   // ---------------------------------------------------------------------------
   // Vzorový model IFC
   // ---------------------------------------------------------------------------
-  function handleModelFile(file) {
+  /* Vzorový model je spoločný model všetkých nástrojov (js/ifc-session.js):
+     súbor vybraný tu (fromUser) sa po prečítaní načíta aj v kóde, 3D a validácii. */
+  function userModelFile(file) { handleModelFile(file, true); }
+  function handleModelFile(file, fromUser) {
     if (!file) return;
     if (!window.IDSModel || !window.IFCCode) return;
-    st.model = null; st.modelName = file.name; st.modelSize = file.size;
+    st.model = null; st.modelFile = file; st.modelName = file.name; st.modelSize = file.size;
     st.modelErr = ""; st.modelBusy = "čítam súbor…"; st.modelPct = 0;
     renderModelBits();
     var r = new FileReader();
@@ -245,6 +248,7 @@
         if (st.modelName !== file.name) return;
         st.model = m; st.modelBusy = "";
         renderModelBits();
+        if (fromUser && window.IFCSession) IFCSession.offer(file, "ids");
         if (st.doc && st.mode === "edit") renderPane();
       }).catch(function (e) {
         st.modelBusy = ""; st.modelErr = e && e.message ? e.message : "Model sa nepodarilo spracovať.";
@@ -260,7 +264,7 @@
     modelRaf = requestAnimationFrame(function () { modelRaf = 0; renderModelBits(); });
   }
   function dropModel() {
-    st.model = null; st.modelName = ""; st.modelErr = ""; st.modelBusy = "";
+    st.model = null; st.modelFile = null; st.modelName = ""; st.modelErr = ""; st.modelBusy = "";
     renderModelBits();
     if (st.doc && st.mode === "edit") renderPane();
   }
@@ -331,8 +335,8 @@
       body = '<div class="idsf">' + modelSummary(st.model).map(function (r) {
                return '<div class="idsf__r"><span class="idsf__k">' + esc(r[0]) + "</span><span>" + esc(r[1]) + "</span></div>";
              }).join("") + '<div class="idsf__d">Editor bude ponúkať triedy, sady vlastností, klasifikácie a materiály z tohto modelu.</div></div>' +
-             '<div class="idsf__act"><button class="btn btn--sm btn--ghost" type="button" id="idMChg">iný model</button> ' +
-             '<button class="btn btn--sm btn--ghost" type="button" id="idMDel">odobrať</button></div>';
+             '<div class="idsf__act"><button class="btn btn--sm btn--ghost" type="button" id="idMChg">iný model</button>' +
+             '<span class="idsf__n">Model zatvoríte tlačidlom <b>zatvoriť model</b> vpravo hore.</span></div>';
     } else {
       body = '<div class="drop" id="idMDrop">' + UPLOAD_ICON +
              '<div class="drop__main">presuňte sem vzorový model</div>' +
@@ -342,9 +346,8 @@
     m.innerHTML = panelHead("model", st.model || st.modelBusy ? st.modelName : "vzorový model IFC",
                             st.model || st.modelBusy ? kB(st.modelSize) : ".ifc · voliteľné") +
                   '<div class="panel__body">' + body + "</div>";
-    if ($("idMDrop")) bindDrop($("idMDrop"), "fileIdsM", handleModelFile);
+    if ($("idMDrop")) bindDrop($("idMDrop"), "fileIdsM", userModelFile);
     if ($("idMChg")) $("idMChg").addEventListener("click", function () { $("fileIdsM").click(); });
-    if ($("idMDel")) $("idMDel").addEventListener("click", dropModel);
   }
 
   // ---------------------------------------------------------------------------
@@ -391,11 +394,9 @@
         (c.warn ? "<b>" + c.warn + "</b> " + plural(c.warn, "upozornenie", "upozornenia", "upozornení") : "") +
         (!c.err && !c.warn ? "kontrola bez nálezov" : "") + "</span>";
     if (st.modelBusy) html += '<span class="m">model <b>' + esc(st.modelName) + "</b> · " + Math.round(st.modelPct * 100) + " %</span>";
-    else if (st.model) html += '<span class="m ids-chip-model">model <b>' + esc(st.modelName) + "</b> · " + esc(st.model.schema) +
-      ' <button class="ids-x" type="button" id="idMX" title="Odobrať vzorový model">×</button></span>';
+    else if (st.model) html += '<span class="m ids-chip-model">model <b>' + esc(st.modelName) + "</b> · " + esc(st.model.schema) + "</span>";
     else if (st.modelErr) html += '<span class="m is-bad">model: ' + esc(st.modelErr) + "</span>";
     $("idChips").innerHTML = html;
-    if ($("idMX")) $("idMX").addEventListener("click", dropModel);
     $("idModelBtn").textContent = st.model ? "iný vzorový model" : "vzorový model";
   }
 
@@ -1729,7 +1730,7 @@
   $("fileIdsM").addEventListener("change", function (e) {
     var f = e.target.files && e.target.files[0];
     e.target.value = "";
-    handleModelFile(f);
+    userModelFile(f);
   });
   $("idList").addEventListener("click", function (e) {
     var b = e.target.closest("[data-sel]");
@@ -1751,6 +1752,7 @@
   $("idOpen").addEventListener("click", function () { $("fileIds").click(); });
   $("idModelBtn").addEventListener("click", function () { $("fileIdsM").click(); });
   $("idSave").addEventListener("click", download);
+  $("idClose").addEventListener("click", function () { window.IdsTool.reset(); });
 
   // pretiahnutie súboru IDS alebo IFC kamkoľvek na otvorený nástroj
   $("idApp").addEventListener("dragover", function (e) { e.preventDefault(); });
@@ -1758,7 +1760,7 @@
     e.preventDefault();
     var f = e.dataTransfer.files && e.dataTransfer.files[0];
     if (!f) return;
-    if (/\.ifc$/i.test(f.name)) handleModelFile(f); else handleIdsFile(f);
+    if (/\.ifc$/i.test(f.name)) userModelFile(f); else handleIdsFile(f);
   });
 
   // Ctrl/Cmd+S stiahne IDS
@@ -1771,12 +1773,23 @@
 
   window.IdsTool = {
     syncBar: syncBar,
+    // zatvorenie dokumentu IDS (tlačidlo v paneli nástroja) — vzorový model zostáva
     reset: function () {
       if (st.doc && st.dirty && !confirm("Rozpracované IDS má neuložené zmeny. Zavrieť ho? (Zostane ponúknuté ako rozpracované.)")) return;
       st.doc = null; st.name = ""; st.dirty = false; st.notes = []; st.issues = []; st.openErr = "";
       render();
     }
   };
+
+  // spoločný model (js/ifc-session.js) — dokument IDS sa pri zatvorení modelu nemení
+  if (window.IFCSession) IFCSession.register("ids", {
+    load: function (file) {
+      if (st.modelFile && IFCSession.sameFile(st.modelFile, file) && (st.model || st.modelBusy)) return;
+      handleModelFile(file);
+    },
+    close: dropModel,
+    hasModel: function () { return !!(st.model || st.modelBusy); }
+  });
 
   render();
 })();

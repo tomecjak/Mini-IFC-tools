@@ -281,6 +281,7 @@
       </span>
       <button class="toolbtn" type="button" id="idAdd">+ špecifikácia</button>
       <span class="ids__gap"></span>
+      <button class="toolbtn" type="button" id="idClose" title="Zavrieť tento súbor IDS (vzorový model zostane)">zavrieť IDS</button>
       <button class="toolbtn" type="button" id="idOpen" title="Otvoriť iný súbor IDS">otvoriť…</button>
       <button class="toolbtn" type="button" id="idModelBtn" title="Vzorový model IFC — editor z neho ponúkne triedy, vlastnosti, klasifikácie a materiály">vzorový model</button>
       <button class="btn btn--sm btn--ids" type="button" id="idSave" title="Stiahnuť IDS (Ctrl+S)">stiahnuť .ids ↓</button>
@@ -577,6 +578,8 @@
 <script src="js/ifc-schema-index.js"></script>
 <script src="js/ifc-docs-cz.js"></script>
 <script src="js/ifc-assoc.js"></script>
+<!-- spoločný model IFC pre všetky nástroje (zatvoriť model, načítanie v ostatných nástrojoch) -->
+<script src="js/ifc-session.js"></script>
 <!-- rozhrania jednotlivých nástrojov -->
 <script src="js/app.js"></script>
 <script src="js/viewer.js"></script>

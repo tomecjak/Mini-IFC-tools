@@ -2,7 +2,8 @@
  * Zobrazuje vždy práve jednu sekciu (.view) podľa adresy: #/ , #/merge , #/viewer,
  * #/validate, #/model, #/ids,
  * plní hornú lištu (názov nástroja, stavový text, štítok) a obsluhuje tlačidlo
- * na nahratie nových súborov.
+ * „zatvoriť model“, ktoré je rovnaké vo všetkých nástrojoch: zatvorí spoločný
+ * model (js/ifc-session.js) všade naraz.
  *
  * Nástroje si stav v lište prepisujú cez window.AppBar.
  */
@@ -13,15 +14,15 @@
     // na rozcestníku nie je čo pomenovať — v lište zostane len značka
     "":       { el: "view-home",   slug: "", title: BRAND, sub: "" },
     "merge":  { el: "view-merge",  slug: "merge", cls: "is-merge", title: "Zlúčenie IFC modelov",
-                sub: "zlúčenie modelov", tool: "MergeTool",  reset: "nahrať nové modely" },
+                sub: "zlúčenie modelov", tool: "MergeTool" },
     "viewer": { el: "view-viewer", slug: "code",  cls: "is-code",  title: "Prehliadač IFC kódu",
-                sub: "prehliadač zdrojového kódu", tool: "ViewerTool", reset: "nahrať nový súbor" },
+                sub: "prehliadač zdrojového kódu", tool: "ViewerTool" },
     "validate": { el: "view-validate", slug: "validate", cls: "is-check", title: "Validácia IFC súboru",
-                sub: "kontrola súboru", tool: "ValidateTool", reset: "nahrať iný súbor" },
+                sub: "kontrola súboru", tool: "ValidateTool" },
     "model":  { el: "view-model", slug: "model", cls: "is-model", title: "Prehliadač IFC modelov",
-                sub: "3D prehliadač a koordinácia", tool: "ModelTool", reset: "zavrieť modely" },
+                sub: "3D prehliadač a koordinácia", tool: "ModelTool" },
     "ids":    { el: "view-ids", slug: "ids", cls: "is-ids", title: "Požiadavky na informácie — IDS",
-                sub: "prehliadanie a tvorba IDS", tool: "IdsTool", reset: "zavrieť IDS" }
+                sub: "prehliadanie a tvorba IDS", tool: "IdsTool" }
   };
 
   var elTool  = document.getElementById("barTool");
@@ -31,6 +32,12 @@
   var elBack  = document.getElementById("barBack");
   var elReset = document.getElementById("barReset");
   var backFn  = null;
+  var S = window.IFCSession;
+  elReset.textContent = "zatvoriť model";
+  elReset.title = "Zatvorí model vo všetkých nástrojoch";
+
+  // tlačidlo je vidieť, kým je otvorený nejaký model — v ktoromkoľvek nástroji
+  function syncClose() { elReset.hidden = !(S && S.hasAny()); }
 
   function currentKey() {
     var h = (location.hash || "").replace(/^#\/?/, "").trim();
@@ -39,7 +46,9 @@
 
   // Rozhranie pre nástroje — stavový text a štítok v hornej lište.
   window.AppBar = {
-    setStatus: function (text) { elSub.textContent = text || ""; },
+    // nástroje volajú setStatus pri každej zmene stavu — vtedy sa obnoví aj „zatvoriť model“
+    setStatus: function (text) { elSub.textContent = text || ""; syncClose(); },
+    syncClose: syncClose,
     setBadge: function (text) {
       elBadge.hidden = !text;
       elBadge.textContent = text || "";
@@ -92,12 +101,13 @@
 
     // stavové sloty patria vždy práve zobrazenému nástroju
     window.AppBar.resetSlots();
+    // spoločný model nahratý v inom nástroji sa načíta až teraz, keď je nástroj vidieť
+    if (S && view.tool) S.sync(key);
     var tool = view.tool && window[view.tool];
     if (tool && tool.syncBar) tool.syncBar();
     else window.AppBar.setStatus(view.sub);
 
-    elReset.hidden = !view.reset;
-    if (view.reset) elReset.textContent = view.reset;
+    syncClose();
     // to isté zobrazenie druhýkrát (go() a po ňom hashchange) posun neruší
     if (changed) window.scrollTo(0, scrollAt[key] || 0);
   }
@@ -105,10 +115,13 @@
   elBack.addEventListener("click", function () { if (backFn) backFn(); });
 
   elReset.addEventListener("click", function () {
+    if (!S || !S.close()) return;
     var view = VIEWS[currentKey()];
     var tool = view && view.tool && window[view.tool];
-    if (tool && tool.reset) tool.reset();
+    if (tool && tool.syncBar) tool.syncBar();
+    syncClose();
   });
+  if (S) S.on(syncClose);
 
   window.addEventListener("hashchange", show);
   show();

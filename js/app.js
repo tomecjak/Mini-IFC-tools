@@ -132,7 +132,7 @@
     dz.addEventListener("dragleave", function(){ dz.classList.remove("is-over"); });
     dz.addEventListener("drop", function(e){
       e.preventDefault(); dz.classList.remove("is-over");
-      if(e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(slot, e.dataTransfer.files[0]);
+      if(e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(slot, e.dataTransfer.files[0], true);
     });
   }
 
@@ -150,7 +150,9 @@
       '</div>';
   }
 
-  function handleFile(slot, file){
+  /* fromUser — súbor vybral používateľ priamo tu: model A (primárny) sa po načítaní
+     stane spoločným modelom aj pre ostatné nástroje (js/ifc-session.js). */
+  function handleFile(slot, file, fromUser){
     resetHead(slot);
     panelEl(slot).classList.remove("is-error");
     renderBusy(slot, "číta sa súbor…", file, 0);
@@ -161,7 +163,8 @@
     reader.onload = function(){
       renderBusy(slot, "analyzujem štruktúru súboru…", file, null);
       engine.parse(slot, reader.result).then(function(res){
-        state[slot] = { name:file.name, size:file.size, summary:res.summary };
+        state[slot] = { name:file.name, size:file.size, file:file, summary:res.summary };
+        if(fromUser && slot==="A" && window.IFCSession) IFCSession.offer(file, "merge");
         if(slot==="A") renderSummaryA(); else { initSelection(res.summary); renderSummaryB(); }
         syncSettings();
       }).catch(function(err){
@@ -524,8 +527,8 @@
   }
 
   // ---- skryté vstupy na výber súborov -------------------------------------
-  $("fileA").addEventListener("change", function(e){ if(e.target.files[0]) handleFile("A", e.target.files[0]); e.target.value=""; });
-  $("fileB").addEventListener("change", function(e){ if(e.target.files[0]) handleFile("B", e.target.files[0]); e.target.value=""; });
+  $("fileA").addEventListener("change", function(e){ if(e.target.files[0]) handleFile("A", e.target.files[0], true); e.target.value=""; });
+  $("fileB").addEventListener("change", function(e){ if(e.target.files[0]) handleFile("B", e.target.files[0], true); e.target.value=""; });
 
   // Nahratie nových modelov — volá sa z tlačidla v hornej lište (js/nav.js).
   window.MergeTool = {
@@ -540,6 +543,16 @@
     },
     syncBar: syncBar
   };
+
+  // ---- spoločný model (js/ifc-session.js) — patrí do A, B zostáva ---------
+  if(window.IFCSession) IFCSession.register("merge", {
+    load: function(file){
+      if(state.A && IFCSession.sameFile(state.A.file, file)) return;
+      handleFile("A", file);
+    },
+    close: function(){ window.MergeTool.reset(); },
+    hasModel: function(){ return !!(state.A || state.B); }
+  });
 
   // ---- inicializácia ------------------------------------------------------
   renderDrop("A");

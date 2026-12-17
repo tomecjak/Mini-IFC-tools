@@ -80,7 +80,7 @@
     dz.addEventListener("dragleave", function () { dz.classList.remove("is-over"); });
     dz.addEventListener("drop", function (e) {
       e.preventDefault(); dz.classList.remove("is-over");
-      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0], true);
     });
   }
 
@@ -97,7 +97,9 @@
       "</div>";
   }
 
-  function handleFile(file) {
+  /* fromUser — súbor vybral používateľ priamo tu: po úspešnom načítaní sa stane
+     spoločným modelom pre ostatné nástroje (js/ifc-session.js). */
+  function handleFile(file, fromUser) {
     st.file = file; st.name = file.name; st.size = file.size;
     progress("číta sa súbor…", null);
     var reader = new FileReader();
@@ -111,6 +113,7 @@
           }
           st.idx = idx; st.catCache = new Map();
           startViewer();
+          if (fromUser && window.IFCSession) IFCSession.offer(file, "viewer");
         })
         .catch(function (err) { st.pending = null; renderDrop(err.message); });
     };
@@ -1171,7 +1174,7 @@
   function wire() {
     $("fileV").addEventListener("change", function (e) {
       // súbor vybraný priamo tu už s prekliknutým nálezom nesúvisí
-      if (e.target.files[0]) { st.back = null; handleFile(e.target.files[0]); }
+      if (e.target.files[0]) { st.back = null; handleFile(e.target.files[0], true); }
       e.target.value = "";
     });
 
@@ -1265,6 +1268,11 @@
   }
 
   // Nahratie nového súboru — volá sa z tlačidla v hornej lište (js/nav.js).
+  function unsavedOk(what) {
+    return !st.origArgs.size || confirm("V prehliadači kódu máte neuložené úpravy súboru " + st.name +
+      ". " + what + " Pokračovať?");
+  }
+
   window.ViewerTool = {
     reset: function () {
       st.file = null; st.pending = null; st.back = null;
@@ -1285,6 +1293,8 @@
           !confirm("V prehliadači kódu máte neuložené úpravy súboru " + st.name +
                    ". Načítaním iného súboru sa stratia. Pokračovať?")) return false;
       st.back = t.back || null;      // tlačidlo návratu doplní syncBar()
+      // súbor sa načíta tu — pri zobrazení sa spoločný model už znova nenačítava
+      if (window.IFCSession) IFCSession.mark("viewer");
       // sekcia sa musí zobraziť skôr, než sa počíta posun na riadok — nad
       // skrytou plochou by vyšiel nulový
       if (window.AppBar && AppBar.go) AppBar.go("viewer");
@@ -1296,6 +1306,19 @@
     },
     syncBar: syncBar
   };
+
+  // spoločný model (js/ifc-session.js)
+  if (window.IFCSession) IFCSession.register("viewer", {
+    load: function (file) {
+      if (sameFile(file) && st.idx) return;
+      if (!unsavedOk("Načítaním modelu " + file.name + " sa stratia.")) return;
+      st.back = null; st.pending = null;
+      handleFile(file);
+    },
+    close: function () { window.ViewerTool.reset(); },
+    confirmClose: function () { return unsavedOk("Zatvorením modelu sa stratia."); },
+    hasModel: function () { return !!st.file; }
+  });
 
   // ---- štart ---------------------------------------------------------------
   if ($("vwPanel")) { wire(); renderDrop(); }

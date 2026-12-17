@@ -126,7 +126,7 @@
     dz.addEventListener("dragleave", function () { dz.classList.remove("is-over"); });
     dz.addEventListener("drop", function (e) {
       e.preventDefault(); dz.classList.remove("is-over");
-      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) userFile(e.dataTransfer.files[0]);
     });
   }
 
@@ -199,6 +199,13 @@
   function progress(label, pct) {
     quickProg = { label: label, pct: pct };
     renderPipeline();
+  }
+
+  // Súbor vybraný tu sa stane spoločným modelom aj pre ostatné nástroje
+  // (js/ifc-session.js). Ak nejde o IFC, nezdieľa sa.
+  function userFile(file) {
+    handleFile(file);
+    if (window.IFCSession) IFCSession.offer(file, "validate");
   }
 
   // Nový model — výsledky oboch druhov kontroly sa týkali predošlého.
@@ -1502,7 +1509,7 @@
   //  Prepojenie na rozhranie
   // =========================================================================
   $("fileC").addEventListener("change", function (e) {
-    if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]);
+    if (e.target.files && e.target.files[0]) userFile(e.target.files[0]);
     e.target.value = "";
   });
   $("fileI").addEventListener("change", function (e) {
@@ -1554,6 +1561,21 @@
       render();
     }
   };
+
+  // spoločný model (js/ifc-session.js) — súbor IDS pre kontrolu zostáva
+  if (window.IFCSession) IFCSession.register("validate", {
+    load: function (file) {
+      if (st.file && IFCSession.sameFile(st.file, file)) return;
+      handleFile(file);
+    },
+    close: function () {
+      resetJobs();
+      st.file = null; st.name = ""; st.size = 0; st.idx = null; st.analyzing = null;
+      st.checks = null; st.stats = null;
+      render();
+    },
+    hasModel: function () { return !!st.file; }
+  });
 
   render();
 })();

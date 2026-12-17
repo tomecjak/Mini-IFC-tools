@@ -163,6 +163,8 @@
       mesh: null, model: null, busy: false, status: "", attr: ""
     },
     busy: false,
+    after: null,         // čo sa má urobiť, keď dobehne načítanie (spoločný model, zatvorenie)
+    sessFile: null,      // súbor modelu, ktorý je spoločným modelom všetkých nástrojov (js/ifc-session.js)
     sec: {
       al: null,          // { m, a } aktívna trasa
       station: 0, step: 20, width: 0, clip: "none", band: 10,
@@ -4865,11 +4867,15 @@
     b.querySelector(".md__busyT").textContent = text;
   }
 
-  function addFiles(list) {
-    var files = Array.prototype.slice.call(list).filter(function (f) { return /\.ifc$/i.test(f.name) || isLandXml(f); });
+  /* list — súbory od používateľa; opt.session — spoločný model z iného nástroja
+     (môže mať aj príponu .stp, preto sa nefiltruje podľa prípony). */
+  function addFiles(list, opt) {
+    var fromSess = !!(opt && opt.session);
+    var files = Array.prototype.slice.call(list).filter(function (f) { return fromSess || /\.ifc$/i.test(f.name) || isLandXml(f); });
     if (!files.length) { if (!st.models.length) renderDrop("Vyberte súbory .ifc alebo LandXML (.xml)."); return; }
     if (st.busy) return;
     st.busy = true;
+    var added = [];
     var first = !st.models.length;
     if (first) {
       $("mdBody").innerHTML = '<div class="drop drop--busy drop--tall"><div class="spinner"></div>' +
@@ -4890,6 +4896,7 @@
           return loadModel(f, function (t) { busy(f.name + " — " + t); });
         }).then(function (m) {
           st.models.push(m);
+          added.push(m);
         }, function (e) {
           errs.push(f.name + ": " + (e && e.message ? e.message : String(e)));
         }).then(nextFile);
@@ -4915,6 +4922,7 @@
         if (!st.sec.al) {
           for (var k = 0; k < st.models.length; k++) if (st.models[k].alignments.length) { openSection(st.models[k], st.models[k].alignments[0]); break; }
         }
+        shareLoaded(added, fromSess);
       });
     }).catch(function (e) {
       busy(null);
@@ -4923,11 +4931,51 @@
         $("mdApp").hidden = true;
         renderDrop("Prehliadač sa nepodarilo spustiť: " + (e && e.message ? e.message : e) + ". Skontrolujte pripojenie na internet (knižnice sa sťahujú z cdn.jsdelivr.net).");
       }
-    }).then(function () { st.busy = false; });
+    }).then(function () {
+      st.busy = false;
+      var next = st.after; st.after = null;
+      if (next) next();
+    });
   }
 
-  function removeModel(m) {
+  // ---- spoločný model (js/ifc-session.js) ----------------------------------
+  function isIfcModel(m) { return !isLandXml(m.file); }
+  function sessModel() {
+    var S = window.IFCSession;
+    return st.sessFile && S ? st.models.filter(function (m) { return S.sameFile(m.file, st.sessFile); })[0] || null : null;
+  }
+
+  /* Po načítaní: model zo spoločného zdroja sa len označí. Model od používateľa
+     sa stane spoločným, keď ešte žiadny nie je — ďalšie modely pridané ku
+     koordinácii spoločný model nemenia. */
+  function shareLoaded(added, fromSess) {
+    var S = window.IFCSession;
+    var ifc = added.filter(isIfcModel);
+    if (!S || !ifc.length) return;
+    if (fromSess) { st.sessFile = ifc[0].file; return; }
+    if (sessModel() && S.same(st.sessFile)) return;
+    st.sessFile = ifc[0].file;
+    S.offer(ifc[0].file, "model");
+  }
+
+  /* Spoločný model nahratý v inom nástroji: nahradí v scéne predošlý spoločný
+     model, ostatné modely na koordináciu zostanú. */
+  function loadShared(file) {
+    var S = window.IFCSession;
+    if (st.busy) { st.after = function () { loadShared(file); }; return; }
+    var have = st.models.filter(function (m) { return S.sameFile(m.file, file); })[0];
+    if (have) { st.sessFile = have.file; return; }
+    var old = sessModel();
+    st.sessFile = null;
+    if (old) removeModel(old, true);
+    addFiles([file], { session: true });
+  }
+
+  /* quiet — odobratie pri výmene spoločného modelu, bez zásahu do ostatných nástrojov */
+  function removeModel(m, quiet) {
     var i = st.models.indexOf(m); if (i < 0) return;
+    var S = window.IFCSession;
+    var wasShared = !quiet && S && st.sessFile && S.sameFile(m.file, st.sessFile) && S.same(m.file);
     if (st.sel && st.sel.m === m) select(null);
     if (st.sec.al && st.sec.al.m === m) closeSection();
     clearMeas3D();
@@ -4940,6 +4988,13 @@
     if (m.modelID != null) try { api.CloseModel(m.modelID); } catch (e) { /* už zatvorený */ }
     st.models.splice(i, 1);
     Array.from(st.hidden).forEach(function (k) { if (k.indexOf(m.uid + ":") === 0) st.hidden.delete(k); });
+    if (wasShared) {
+      // spoločným sa stane ďalší model IFC v scéne; keď žiadny nie je, model sa zatvorí všade
+      var next = st.models.filter(isIfcModel)[0];
+      st.sessFile = next ? next.file : null;
+      if (next) S.offer(next.file, "model");
+      else if (!st.models.length && S.close()) return;   // zatvorenie zavolá aj ModelTool.reset
+    }
     if (!st.models.length) { window.ModelTool.reset(); return; }
     detectGeoref();
     if (syncLandXml()) applyMaterials();
@@ -5727,7 +5782,8 @@
   window.ModelTool = {
     syncBar: syncBar,
     reset: function () {
-      if (st.busy) return;
+      if (st.busy) { st.after = window.ModelTool.reset; return; }
+      st.sessFile = null;
       if (three) {
         st.models.slice().forEach(function (m) {
           three.scene.remove(m.group);
@@ -5751,6 +5807,12 @@
       syncBar();
     }
   };
+
+  if (window.IFCSession) IFCSession.register("model", {
+    load: loadShared,
+    close: function () { window.ModelTool.reset(); },
+    hasModel: function () { return st.models.length > 0 || st.busy; }
+  });
 
   if ($("mdPanel")) {
     wire(); renderDrop();
